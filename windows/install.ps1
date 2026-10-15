@@ -4,7 +4,7 @@ $hostName = "com.gestioncandidatures.native"
 $extensionId = "gestioncandidatures@example.com"
 $installDirectory = Join-Path $env:APPDATA "GestionCandidatures"
 $configPath = Join-Path $installDirectory "config.json"
-$hostScriptPath = Join-Path $installDirectory "host.ps1"
+$hostExecutablePath = Join-Path $installDirectory "GestionCandidaturesHost.exe"
 $nativeManifestPath = Join-Path $installDirectory "native-host-manifest.json"
 $administrativeDirectory = Join-Path $env:USERPROFILE "Documents\administratifs"
 $defaultApplicationsDirectory = Join-Path $administrativeDirectory "2599_premier-emploi"
@@ -18,7 +18,6 @@ if ([string]::IsNullOrWhiteSpace($applicationsDirectory)) {
 if ([string]::IsNullOrWhiteSpace($letterTemplate)) {
     $letterTemplate = $defaultLetterTemplate
 }
-
 $applicationsDirectory = [Environment]::ExpandEnvironmentVariables($applicationsDirectory.Trim('"'))
 $letterTemplate = [Environment]::ExpandEnvironmentVariables($letterTemplate.Trim('"'))
 if ([string]::IsNullOrWhiteSpace($applicationsDirectory)) {
@@ -37,7 +36,14 @@ if (-not [IO.Path]::IsPathRooted($letterTemplate)) {
 
 [void][IO.Directory]::CreateDirectory($applicationsDirectory)
 [void][IO.Directory]::CreateDirectory($installDirectory)
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot "host.ps1") -Destination $hostScriptPath -Force
+
+$hostSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "host.cs") -Raw
+Add-Type -TypeDefinition $hostSource `
+    -Language CSharp `
+    -OutputAssembly $hostExecutablePath `
+    -OutputType ConsoleApplication `
+    -ReferencedAssemblies "System.Runtime.Serialization.dll", "System.Xml.dll" `
+    -ErrorAction Stop
 
 $config = @{
     applicationsDirectory = $applicationsDirectory
@@ -46,22 +52,12 @@ $config = @{
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($configPath, $config, $utf8NoBom)
 
-$powershellPath = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe"
 $nativeManifest = @{
     name = $hostName
     description = "Enregistre une candidature et copie le modele de lettre."
-    path = $powershellPath
+    path = $hostExecutablePath
     type = "stdio"
     allowed_extensions = @($extensionId)
-    args = @(
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        $hostScriptPath
-    )
 } | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText($nativeManifestPath, $nativeManifest, $utf8NoBom)
 

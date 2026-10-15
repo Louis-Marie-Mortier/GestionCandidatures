@@ -43,7 +43,11 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
         : "Le programme Windows n'a pas confirme l'enregistrement.");
     }
 
-    await notify("Candidature enregistrée", result.folderName);
+    if (result.duplicate) {
+      await notify("Candidature déjà trouvée", result.folderName);
+    } else {
+      await notify("Candidature enregistrée", result.folderName);
+    }
   } catch (error) {
     await notify("Impossible d'ajouter la candidature", error.message);
   }
