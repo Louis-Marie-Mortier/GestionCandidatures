@@ -42,7 +42,7 @@ Add-Type -TypeDefinition $hostSource `
     -Language CSharp `
     -OutputAssembly $hostExecutablePath `
     -OutputType ConsoleApplication `
-    -ReferencedAssemblies "System.Runtime.Serialization.dll", "System.Xml.dll" `
+    -ReferencedAssemblies "System.Runtime.Serialization.dll", "System.Xml.dll", "System.Windows.Forms.dll", "System.Drawing.dll" `
     -ErrorAction Stop
 
 $config = @{

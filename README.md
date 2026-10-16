@@ -1,6 +1,6 @@
 # Gestion des candidatures depuis Firefox
 
-Cette première version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Le compagnon Windows enregistre le HTML du document affiché dans un nouveau sous-dossier daté et y copie le modèle de lettre.
+Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier le site d'emploi proposé, de choisir une entreprise connue ou d'en saisir une nouvelle, et de corriger l'intitulé du poste détecté dans la page. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie le modèle de lettre et met à jour le registre central.
 
 ## Installation du compagnon Windows
 
@@ -18,9 +18,13 @@ Pour l'essayer sans la signer, ouvrez `about:debugging#/runtime/this-firefox` da
 
 Pour une installation durable dans Firefox standard, l'extension doit être signée par Mozilla : empaquetez le contenu du dossier `extension` en XPI, soumettez-le sur [addons.mozilla.org](https://addons.mozilla.org/developers/) pour signature, puis installez le XPI signé. Conservez l'identifiant `gestioncandidatures@example.com` : le compagnon n'accepte que cet identifiant. Le chargement temporaire ci-dessus utilise déjà cet identifiant.
 
-Une fois l'extension active, faites un clic droit sur la page et choisissez **Ajouter à mes candidatures**. Une notification confirme la réussite ou décrit l'erreur.
+Une fois l'extension active, faites un clic droit sur la page et choisissez **Ajouter à mes candidatures**. La fenêtre propose le nom d'hôte de la page, ou le site précédemment associé à cette adresse. Pour le site d'emploi et l'entreprise, la liste contient les valeurs déjà enregistrées ; vous pouvez en choisir une ou saisir une nouvelle valeur. L'intitulé est recherché dans les données structurées de l'offre, le premier titre `h1`, les métadonnées puis le titre HTML de la page ; il est prérempli dans un champ modifiable. L'entreprise et l'intitulé sont obligatoires. Le bouton **Annuler** abandonne l'enregistrement.
 
-Chaque dossier enregistré contient `candidature.json`, qui conserve l'URL source. Si la même URL est ajoutée à nouveau, le programme ne crée pas de dossier et affiche **« Candidature déjà trouvée »**. Les dossiers créés par les anciennes versions ne contiennent pas cette URL et ne peuvent pas être reconnus rétroactivement.
+Le fichier `candidatures.csv`, créé dans le dossier des candidatures, contient une ligne par offre avec le dossier, la date, l'URL, le site d'emploi, l'entreprise et l'intitulé du poste. Il est encodé en UTF-8 avec BOM, utilise le séparateur `;` et peut être ouvert dans Excel ou LibreOffice. Les valeurs connues sont récupérées de ce registre et des fichiers `candidature.json` des dossiers existants. Au prochain enregistrement, un ancien CSV à quatre ou cinq colonnes est automatiquement étendu au nouveau format ; les anciens dossiers qui ont une URL enregistrée sont également ajoutés au CSV.
+
+Chaque nouveau dossier contient `candidature.json`, qui conserve l'URL source, le site d'emploi, l'entreprise et l'intitulé du poste. Si la même URL est ajoutée à nouveau, le programme ne crée pas de dossier et affiche **« Candidature déjà trouvée »**. Les dossiers créés par les anciennes versions sans fichier `candidature.json` ne peuvent pas être reconnus rétroactivement.
+
+Pour supprimer la candidature ajoutée le plus récemment, lancez `powershell -ExecutionPolicy Bypass -File .\windows\remove-latest-application.ps1` depuis le dossier du projet. Le script affiche le dossier, le site, l'intitulé et l'URL avant de demander de taper exactement `SUPPRIMER` ; il retire aussi l'entrée correspondante du CSV. Il choisit le dossier de candidature reconnu le plus récemment créé. Pour tester ou utiliser un autre répertoire, vous pouvez fournir `-ApplicationsDirectory "C:\chemin\des\candidatures"`.
 
 Après une mise à jour du compagnon, fermez puis rouvrez Firefox pour qu'il relise son manifeste Native Messaging. Si Firefox signale une propriété `args` inattendue, relancez `windows\install.ps1` avec la version actuelle du projet : les versions récentes de Firefox n'acceptent plus cette propriété et l'installateur compile un exécutable compagnon sans arguments.
 
@@ -28,5 +32,5 @@ Après une mise à jour du compagnon, fermez puis rouvrez Firefox pour qu'il rel
 
 - Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
 - Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.
-- Le menu de Firefox est disponible après installation et configuration initiales ; il ne demande aucune sélection ou confirmation supplémentaire par candidature.
-- Pour modifier les chemins, relancez `windows\install.ps1`. Les candidatures déjà créées ne sont pas modifiées.
+- L'association automatique d'un site connu se fonde sur l'hôte exact de l'URL ; si plusieurs noms ont été utilisés pour le même hôte, le formulaire propose plutôt le nom d'hôte.
+- Pour modifier les chemins, relancez `windows\install.ps1`. Les dossiers déjà créés ne sont pas modifiés.

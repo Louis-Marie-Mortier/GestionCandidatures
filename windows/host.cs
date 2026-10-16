@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Forms;
 
 [DataContract]
 public sealed class NativeRequest
@@ -39,11 +42,17 @@ public sealed class NativeResponse
     [DataMember(Name = "folderName", EmitDefaultValue = false)]
     public string FolderName;
 
+    [DataMember(Name = "siteName", EmitDefaultValue = false)]
+    public string SiteName;
+
     [DataMember(Name = "error", EmitDefaultValue = false)]
     public string Error;
 
     [DataMember(Name = "duplicate")]
     public bool Duplicate;
+
+    [DataMember(Name = "cancelled")]
+    public bool Cancelled;
 }
 
 [DataContract]
@@ -51,14 +60,38 @@ public sealed class CandidatureMetadata
 {
     [DataMember(Name = "url")]
     public string Url;
+
+    [DataMember(Name = "siteEmploi", EmitDefaultValue = false)]
+    public string SiteEmploi;
+
+    [DataMember(Name = "entreprise", EmitDefaultValue = false)]
+    public string Entreprise;
+
+    [DataMember(Name = "intitulePoste", EmitDefaultValue = false)]
+    public string IntitulePoste;
+}
+
+public sealed class ApplicationRecord
+{
+    public string FolderName;
+    public string DateDownloaded;
+    public string Url;
+    public string SiteEmploi;
+    public string Entreprise;
+    public string IntitulePoste;
 }
 
 public static class NativeHost
 {
     private const int MaxMessageLength = 67108864;
+    private const string CsvHeader = "dossier;date_telechargement;url;site_emploi;entreprise;intitule_poste";
 
+    [STAThread]
     public static int Main()
     {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
         Stream input = Console.OpenStandardInput();
         Stream output = Console.OpenStandardOutput();
 
@@ -196,6 +229,37 @@ public static class NativeHost
         }
         string normalizedUrl = pageUri.AbsoluteUri;
 
+        string alreadySavedFolder = FindExistingCandidature(config.ApplicationsDirectory, normalizedUrl);
+        if (alreadySavedFolder != null)
+        {
+            return new NativeResponse
+            {
+                Ok = true,
+                Duplicate = true,
+                FolderName = Path.GetFileName(alreadySavedFolder)
+            };
+        }
+
+        List<ApplicationRecord> knownApplications = ReadKnownApplications(config.ApplicationsDirectory);
+        string siteName;
+        string companyName;
+        string jobTitle;
+        using (SelectionForm form = new SelectionForm(
+            pageUri,
+            GetKnownSites(knownApplications),
+            GetSuggestedSite(pageUri, knownApplications),
+            GetKnownCompanies(knownApplications),
+            ExtractJobTitle(request.Html)))
+        {
+            if (form.ShowDialog() != DialogResult.OK)
+            {
+                return new NativeResponse { Cancelled = true };
+            }
+            siteName = form.SiteName;
+            companyName = form.CompanyValue;
+            jobTitle = form.JobTitle;
+        }
+
         string title = GetSafeName(request.Title);
         using (Mutex mutex = new Mutex(false, @"Local\GestionCandidatures.UrlIndex"))
         {
@@ -222,7 +286,8 @@ public static class NativeHost
                     };
                 }
 
-                string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                DateTime downloadedAt = DateTime.Now;
+                string timestamp = downloadedAt.ToString("yyyy-MM-dd_HH-mm-ss");
                 string baseFolderName = timestamp + " - " + title;
                 string folderName = baseFolderName;
                 string folderPath = Path.Combine(config.ApplicationsDirectory, folderName);
@@ -234,23 +299,68 @@ public static class NativeHost
                     suffix++;
                 }
 
-                Directory.CreateDirectory(folderPath);
-                string pagePath = Path.Combine(folderPath, title + ".html");
-                string letterPath = Path.Combine(folderPath, Path.GetFileName(config.LetterTemplate));
-                File.WriteAllText(pagePath, request.Html, new UTF8Encoding(false));
-                File.Copy(config.LetterTemplate, letterPath);
-
-                FileAttributes attributes = File.GetAttributes(letterPath);
-                if ((attributes & FileAttributes.ReadOnly) != 0)
+                try
                 {
-                    File.SetAttributes(letterPath, attributes & ~FileAttributes.ReadOnly);
+                    Directory.CreateDirectory(folderPath);
+                    string pagePath = Path.Combine(folderPath, title + ".html");
+                    string letterPath = Path.Combine(folderPath, Path.GetFileName(config.LetterTemplate));
+                    File.WriteAllText(pagePath, request.Html, new UTF8Encoding(false));
+                    File.Copy(config.LetterTemplate, letterPath);
+
+                    FileAttributes attributes = File.GetAttributes(letterPath);
+                    if ((attributes & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(letterPath, attributes & ~FileAttributes.ReadOnly);
+                    }
+
+                    WriteJson(
+                        Path.Combine(folderPath, "candidature.json"),
+                        new CandidatureMetadata
+                        {
+                            Url = normalizedUrl,
+                            SiteEmploi = siteName,
+                            Entreprise = companyName,
+                            IntitulePoste = jobTitle
+                        });
+
+                    AppendCentralCsv(
+                        config.ApplicationsDirectory,
+                        folderPath,
+                        new ApplicationRecord
+                        {
+                            FolderName = folderName,
+                            DateDownloaded = downloadedAt.ToString("yyyy-MM-dd HH:mm:ss"),
+                            Url = normalizedUrl,
+                            SiteEmploi = siteName,
+                            Entreprise = companyName,
+                            IntitulePoste = jobTitle
+                        });
+                }
+                catch (Exception saveException)
+                {
+                    if (Directory.Exists(folderPath))
+                    {
+                        try
+                        {
+                            Directory.Delete(folderPath, true);
+                        }
+                        catch (Exception cleanupException)
+                        {
+                            throw new IOException(
+                                saveException.Message + " Le dossier partiellement cree n'a pas pu etre supprime : " +
+                                cleanupException.Message,
+                                saveException);
+                        }
+                    }
+                    throw;
                 }
 
-                WriteJson(
-                    Path.Combine(folderPath, "candidature.json"),
-                    new CandidatureMetadata { Url = normalizedUrl });
-
-                return new NativeResponse { Ok = true, FolderName = folderName };
+                return new NativeResponse
+                {
+                    Ok = true,
+                    FolderName = folderName,
+                    SiteName = siteName
+                };
             }
             finally
             {
@@ -259,6 +369,762 @@ public static class NativeHost
                     mutex.ReleaseMutex();
                 }
             }
+        }
+    }
+
+    private static List<ApplicationRecord> ReadKnownApplications(string applicationsDirectory)
+    {
+        List<ApplicationRecord> applications = new List<ApplicationRecord>();
+        string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
+        if (File.Exists(csvPath))
+        {
+            string content;
+            using (StreamReader reader = new StreamReader(csvPath, Encoding.UTF8, true))
+            {
+                content = reader.ReadToEnd();
+            }
+
+            List<string[]> rows = ParseCsv(content);
+            int columnCount = GetCsvColumnCount(rows);
+            if (columnCount == 0)
+            {
+                throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
+            }
+
+            for (int index = 1; index < rows.Count; index++)
+            {
+                if (rows[index].Length != columnCount)
+                {
+                    throw new InvalidDataException(
+                        "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
+                }
+                applications.Add(new ApplicationRecord
+                {
+                    FolderName = rows[index][0],
+                    DateDownloaded = rows[index][1],
+                    Url = rows[index][2],
+                    SiteEmploi = rows[index][3],
+                    Entreprise = columnCount >= 5 ? rows[index][4] : "",
+                    IntitulePoste = columnCount == 6 ? rows[index][5] : ""
+                });
+            }
+        }
+
+        if (!Directory.Exists(applicationsDirectory))
+        {
+            return applications;
+        }
+
+        foreach (string folder in Directory.GetDirectories(applicationsDirectory))
+        {
+            string metadataPath = Path.Combine(folder, "candidature.json");
+            if (!File.Exists(metadataPath))
+            {
+                continue;
+            }
+
+            CandidatureMetadata metadata;
+            using (FileStream stream = File.OpenRead(metadataPath))
+            {
+                metadata = Deserialize<CandidatureMetadata>(ReadAll(stream));
+            }
+
+            if (metadata != null && !String.IsNullOrWhiteSpace(metadata.Url))
+            {
+                applications.Add(new ApplicationRecord
+                {
+                    FolderName = Path.GetFileName(folder),
+                    DateDownloaded = GetFolderDate(Path.GetFileName(folder)),
+                    Url = metadata.Url,
+                    SiteEmploi = metadata.SiteEmploi,
+                    Entreprise = metadata.Entreprise,
+                    IntitulePoste = metadata.IntitulePoste
+                });
+            }
+        }
+        return applications;
+    }
+
+    private static List<string> GetKnownSites(List<ApplicationRecord> applications)
+    {
+        List<string> sites = new List<string>();
+        foreach (ApplicationRecord application in applications)
+        {
+            string site = (application.SiteEmploi ?? "").Trim();
+            if (site.Length > 0 && !ContainsIgnoreCase(sites, site))
+            {
+                sites.Add(site);
+            }
+        }
+        sites.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return sites;
+    }
+
+    private static List<string> GetKnownCompanies(List<ApplicationRecord> applications)
+    {
+        List<string> companies = new List<string>();
+        foreach (ApplicationRecord application in applications)
+        {
+            string company = (application.Entreprise ?? "").Trim();
+            if (company.Length > 0 && !ContainsIgnoreCase(companies, company))
+            {
+                companies.Add(company);
+            }
+        }
+        companies.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return companies;
+    }
+
+    private static string GetSuggestedSite(Uri requestedUri, List<ApplicationRecord> applications)
+    {
+        string requestedHost = NormalizeHost(requestedUri.Host);
+        List<string> matchingSites = new List<string>();
+        foreach (ApplicationRecord application in applications)
+        {
+            Uri storedUri;
+            if (!String.IsNullOrWhiteSpace(application.SiteEmploi) &&
+                Uri.TryCreate(application.Url, UriKind.Absolute, out storedUri) &&
+                String.Equals(requestedHost, NormalizeHost(storedUri.Host), StringComparison.OrdinalIgnoreCase) &&
+                !ContainsIgnoreCase(matchingSites, application.SiteEmploi.Trim()))
+            {
+                matchingSites.Add(application.SiteEmploi.Trim());
+            }
+        }
+        if (matchingSites.Count == 1)
+        {
+            return matchingSites[0];
+        }
+        return requestedHost;
+    }
+
+    private static string NormalizeHost(string host)
+    {
+        string normalized = (host ?? "").Trim().ToLowerInvariant();
+        if (normalized.StartsWith("www.", StringComparison.Ordinal))
+        {
+            normalized = normalized.Substring(4);
+        }
+        return normalized;
+    }
+
+    private static bool ContainsIgnoreCase(List<string> values, string requested)
+    {
+        foreach (string value in values)
+        {
+            if (String.Equals(value, requested, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void AppendCentralCsv(
+        string applicationsDirectory,
+        string newFolderPath,
+        ApplicationRecord newRecord)
+    {
+        string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
+        string content = CsvHeader + Environment.NewLine;
+        List<ApplicationRecord> indexedApplications = new List<ApplicationRecord>();
+        if (File.Exists(csvPath))
+        {
+            string existingContent;
+            using (StreamReader reader = new StreamReader(csvPath, Encoding.UTF8, true))
+            {
+                existingContent = reader.ReadToEnd();
+            }
+            List<string[]> rows = ParseCsv(existingContent);
+            int columnCount = GetCsvColumnCount(rows);
+            if (columnCount == 0)
+            {
+                throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
+            }
+            for (int index = 1; index < rows.Count; index++)
+            {
+                if (rows[index].Length != columnCount)
+                {
+                    throw new InvalidDataException(
+                        "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
+                }
+                ApplicationRecord application = new ApplicationRecord
+                {
+                    FolderName = rows[index][0],
+                    DateDownloaded = rows[index][1],
+                    Url = rows[index][2],
+                    SiteEmploi = rows[index][3],
+                    Entreprise = columnCount >= 5 ? rows[index][4] : "",
+                    IntitulePoste = columnCount == 6 ? rows[index][5] : ""
+                };
+                indexedApplications.Add(application);
+                content = AddCsvLine(content, new string[]
+                {
+                    application.FolderName,
+                    application.DateDownloaded,
+                    application.Url,
+                    application.SiteEmploi,
+                    application.Entreprise,
+                    application.IntitulePoste
+                });
+            }
+        }
+
+        List<ApplicationRecord> existingFiles = ReadKnownApplications(applicationsDirectory);
+        foreach (ApplicationRecord application in existingFiles)
+        {
+            if (String.Equals(
+                    Path.GetFullPath(Path.Combine(applicationsDirectory, application.FolderName ?? "")),
+                    Path.GetFullPath(newFolderPath),
+                    StringComparison.OrdinalIgnoreCase) ||
+                String.IsNullOrWhiteSpace(application.Url) ||
+                HasSameUrl(indexedApplications, application.Url))
+            {
+                continue;
+            }
+            content = AddCsvLine(content, new string[]
+            {
+                application.FolderName ?? "",
+                application.DateDownloaded ?? "",
+                application.Url,
+                application.SiteEmploi ?? "",
+                application.Entreprise ?? "",
+                application.IntitulePoste ?? ""
+            });
+            indexedApplications.Add(application);
+        }
+
+        content = AddCsvLine(content, new string[]
+        {
+            newRecord.FolderName,
+            newRecord.DateDownloaded,
+            newRecord.Url,
+            newRecord.SiteEmploi,
+            newRecord.Entreprise,
+            newRecord.IntitulePoste
+        });
+        WriteTextAtomically(csvPath, content);
+    }
+
+    private static int GetCsvColumnCount(List<string[]> rows)
+    {
+        if (rows.Count == 0 || rows[0].Length < 4 ||
+            rows[0][0] != "dossier" ||
+            rows[0][1] != "date_telechargement" ||
+            rows[0][2] != "url" ||
+            rows[0][3] != "site_emploi")
+        {
+            return 0;
+        }
+        if (rows[0].Length == 4)
+        {
+            return 4;
+        }
+        if (rows[0].Length == 5 && rows[0][4] == "entreprise")
+        {
+            return 5;
+        }
+        if (rows[0].Length == 6 &&
+            rows[0][4] == "entreprise" &&
+            rows[0][5] == "intitule_poste")
+        {
+            return 6;
+        }
+        return 0;
+    }
+
+    private static string ExtractJobTitle(string html)
+    {
+        Match structuredTitle = Regex.Match(
+            html,
+            "\"jobTitle\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"",
+            RegexOptions.IgnoreCase);
+        if (structuredTitle.Success)
+        {
+            string title = CleanExtractedTitle(DecodeJsonString(structuredTitle.Groups[1].Value));
+            if (title.Length > 0)
+            {
+                return title;
+            }
+        }
+
+        Match heading = Regex.Match(
+            html,
+            "<h1\\b[^>]*>(.*?)</h1\\s*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (heading.Success)
+        {
+            string title = CleanExtractedTitle(Regex.Replace(heading.Groups[1].Value, "<[^>]+>", " "));
+            if (title.Length > 0)
+            {
+                return title;
+            }
+        }
+
+        string metaTitle = GetMetaContent(html, "property", "og:title");
+        if (String.IsNullOrWhiteSpace(metaTitle))
+        {
+            metaTitle = GetMetaContent(html, "name", "twitter:title");
+        }
+        if (String.IsNullOrWhiteSpace(metaTitle))
+        {
+            metaTitle = GetMetaContent(html, "name", "title");
+        }
+        if (!String.IsNullOrWhiteSpace(metaTitle))
+        {
+            return CleanExtractedTitle(metaTitle);
+        }
+
+        Match documentTitle = Regex.Match(
+            html,
+            "<title\\b[^>]*>(.*?)</title\\s*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        return documentTitle.Success
+            ? CleanExtractedTitle(Regex.Replace(documentTitle.Groups[1].Value, "<[^>]+>", " "))
+            : "";
+    }
+
+    private static string GetMetaContent(string html, string keyAttribute, string keyValue)
+    {
+        MatchCollection tags = Regex.Matches(html, "<meta\\b[^>]*>", RegexOptions.IgnoreCase);
+        foreach (Match tag in tags)
+        {
+            if (String.Equals(
+                    GetHtmlAttribute(tag.Value, keyAttribute),
+                    keyValue,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return GetHtmlAttribute(tag.Value, "content");
+            }
+        }
+        return "";
+    }
+
+    private static string GetHtmlAttribute(string tag, string attributeName)
+    {
+        Match attribute = Regex.Match(
+            tag,
+            @"(?:^|\s)" + Regex.Escape(attributeName) +
+            @"\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))",
+            RegexOptions.IgnoreCase);
+        if (!attribute.Success)
+        {
+            return "";
+        }
+        for (int index = 1; index <= 3; index++)
+        {
+            if (attribute.Groups[index].Success)
+            {
+                return System.Net.WebUtility.HtmlDecode(attribute.Groups[index].Value);
+            }
+        }
+        return "";
+    }
+
+    private static string DecodeJsonString(string value)
+    {
+        StringBuilder decoded = new StringBuilder(value.Length);
+        for (int index = 0; index < value.Length; index++)
+        {
+            char current = value[index];
+            if (current != '\\' || index + 1 >= value.Length)
+            {
+                decoded.Append(current);
+                continue;
+            }
+
+            char escaped = value[++index];
+            switch (escaped)
+            {
+                case '"': decoded.Append('"'); break;
+                case '\\': decoded.Append('\\'); break;
+                case '/': decoded.Append('/'); break;
+                case 'b': decoded.Append('\b'); break;
+                case 'f': decoded.Append('\f'); break;
+                case 'n': decoded.Append('\n'); break;
+                case 'r': decoded.Append('\r'); break;
+                case 't': decoded.Append('\t'); break;
+                case 'u':
+                    if (index + 4 < value.Length)
+                    {
+                        int codePoint;
+                        if (Int32.TryParse(
+                            value.Substring(index + 1, 4),
+                            System.Globalization.NumberStyles.HexNumber,
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            out codePoint))
+                        {
+                            decoded.Append((char)codePoint);
+                            index += 4;
+                        }
+                        else
+                        {
+                            decoded.Append('\\').Append(escaped);
+                        }
+                    }
+                    else
+                    {
+                        decoded.Append('\\').Append(escaped);
+                    }
+                    break;
+                default:
+                    decoded.Append('\\').Append(escaped);
+                    break;
+            }
+        }
+        return decoded.ToString();
+    }
+
+    private static string CleanExtractedTitle(string title)
+    {
+        string decoded = System.Net.WebUtility.HtmlDecode(title ?? "");
+        decoded = decoded.Replace('\u00a0', ' ');
+        decoded = Regex.Replace(decoded, @"\s+", " ").Trim();
+        if (decoded.Length > 300)
+        {
+            decoded = decoded.Substring(0, 300).TrimEnd();
+        }
+        return decoded;
+    }
+
+    private static bool HasSameUrl(List<ApplicationRecord> applications, string requestedUrl)
+    {
+        foreach (ApplicationRecord application in applications)
+        {
+            Uri existingUri;
+            Uri requestedUri;
+            if (Uri.TryCreate(application.Url, UriKind.Absolute, out existingUri) &&
+                Uri.TryCreate(requestedUrl, UriKind.Absolute, out requestedUri) &&
+                Uri.Compare(
+                    existingUri,
+                    requestedUri,
+                    UriComponents.AbsoluteUri,
+                    UriFormat.UriEscaped,
+                    StringComparison.Ordinal) == 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string GetFolderDate(string folderName)
+    {
+        if (folderName != null && folderName.Length >= 19)
+        {
+            DateTime folderDate;
+            if (DateTime.TryParseExact(
+                folderName.Substring(0, 19),
+                "yyyy-MM-dd_HH-mm-ss",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out folderDate))
+            {
+                return folderDate.ToString("yyyy-MM-dd HH:mm:ss");
+            }
+        }
+        return "";
+    }
+
+    private static string AddCsvLine(string content, string[] fields)
+    {
+        if (content.Length > 0 && !content.EndsWith("\n", StringComparison.Ordinal))
+        {
+            content += Environment.NewLine;
+        }
+        for (int index = 0; index < fields.Length; index++)
+        {
+            if (index > 0)
+            {
+                content += ";";
+            }
+            content += "\"" + (fields[index] ?? "").Replace("\"", "\"\"") + "\"";
+        }
+        return content + Environment.NewLine;
+    }
+
+    private static List<string[]> ParseCsv(string content)
+    {
+        List<string[]> rows = new List<string[]>();
+        List<string> row = new List<string>();
+        StringBuilder field = new StringBuilder();
+        bool inQuotes = false;
+        for (int index = 0; index < content.Length; index++)
+        {
+            char current = content[index];
+            if (inQuotes)
+            {
+                if (current == '"')
+                {
+                    if (index + 1 < content.Length && content[index + 1] == '"')
+                    {
+                        field.Append('"');
+                        index++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    field.Append(current);
+                }
+            }
+            else if (current == '"')
+            {
+                if (field.Length != 0)
+                {
+                    throw new InvalidDataException("Le fichier candidatures.csv contient un champ mal forme.");
+                }
+                inQuotes = true;
+            }
+            else if (current == ';')
+            {
+                row.Add(field.ToString());
+                field.Length = 0;
+            }
+            else if (current == '\r' || current == '\n')
+            {
+                row.Add(field.ToString());
+                field.Length = 0;
+                if (row.Count > 1 || row[0].Length > 0)
+                {
+                    rows.Add(row.ToArray());
+                }
+                row.Clear();
+                if (current == '\r' && index + 1 < content.Length && content[index + 1] == '\n')
+                {
+                    index++;
+                }
+            }
+            else
+            {
+                field.Append(current);
+            }
+        }
+        if (inQuotes)
+        {
+            throw new InvalidDataException("Le fichier candidatures.csv contient un champ non termine.");
+        }
+        if (field.Length > 0 || row.Count > 0)
+        {
+            row.Add(field.ToString());
+            rows.Add(row.ToArray());
+        }
+        return rows;
+    }
+
+    private static void WriteTextAtomically(string path, string content)
+    {
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, content, new UTF8Encoding(true));
+            if (File.Exists(path))
+            {
+                File.Replace(temporaryPath, path, null);
+            }
+            else
+            {
+                File.Move(temporaryPath, path);
+            }
+        }
+        catch (Exception writeException)
+        {
+            if (File.Exists(temporaryPath))
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception cleanupException)
+                {
+                    throw new IOException(
+                        writeException.Message + " Le fichier temporaire n'a pas pu etre supprime : " +
+                        cleanupException.Message,
+                        writeException);
+                }
+            }
+            throw;
+        }
+    }
+    public sealed class SelectionForm : Form
+    {
+        private readonly ComboBox siteComboBox;
+        private readonly ComboBox companyComboBox;
+        private readonly TextBox jobTitleTextBox;
+
+        public string SiteName
+        {
+            get { return siteComboBox.Text.Trim(); }
+        }
+
+        public string CompanyValue
+        {
+            get { return companyComboBox.Text.Trim(); }
+        }
+
+        public string JobTitle
+        {
+            get { return jobTitleTextBox.Text.Trim(); }
+        }
+
+        public SelectionForm(
+            Uri pageUri,
+            List<string> knownSites,
+            string suggestedSite,
+            List<string> knownCompanies,
+            string suggestedJobTitle)
+        {
+            Text = "Enregistrer une candidature";
+            ClientSize = new Size(460, 290);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = true;
+            StartPosition = FormStartPosition.CenterScreen;
+
+            Label pageLabel = new Label();
+            pageLabel.AutoSize = false;
+            pageLabel.Location = new Point(12, 12);
+            pageLabel.Size = new Size(436, 20);
+            pageLabel.Text = "Site d'emploi (adresse : " + pageUri.Host + ")";
+            Controls.Add(pageLabel);
+
+            Label siteLabel = new Label();
+            siteLabel.AutoSize = true;
+            siteLabel.Location = new Point(12, 38);
+            siteLabel.Text = "Site d'emploi";
+            Controls.Add(siteLabel);
+
+            siteComboBox = new ComboBox();
+            siteComboBox.DropDownStyle = ComboBoxStyle.DropDown;
+            siteComboBox.Location = new Point(12, 58);
+            siteComboBox.Size = new Size(436, 23);
+            siteComboBox.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            siteComboBox.AutoCompleteSource = AutoCompleteSource.ListItems;
+            foreach (string site in knownSites)
+            {
+                siteComboBox.Items.Add(site);
+            }
+            siteComboBox.Text = suggestedSite;
+            Controls.Add(siteComboBox);
+
+            Label companyLabel = new Label();
+            companyLabel.AutoSize = true;
+            companyLabel.Location = new Point(12, 91);
+            companyLabel.Text = "Entreprise";
+            Controls.Add(companyLabel);
+
+            companyComboBox = new ComboBox();
+            companyComboBox.DropDownStyle = ComboBoxStyle.DropDown;
+            companyComboBox.Location = new Point(12, 111);
+            companyComboBox.Size = new Size(436, 23);
+            companyComboBox.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            companyComboBox.AutoCompleteSource = AutoCompleteSource.ListItems;
+            foreach (string company in knownCompanies)
+            {
+                companyComboBox.Items.Add(company);
+            }
+            Controls.Add(companyComboBox);
+
+            Label jobTitleLabel = new Label();
+            jobTitleLabel.AutoSize = true;
+            jobTitleLabel.Location = new Point(12, 144);
+            jobTitleLabel.Text = "Intitulé du poste";
+            Controls.Add(jobTitleLabel);
+
+            jobTitleTextBox = new TextBox();
+            jobTitleTextBox.Location = new Point(12, 164);
+            jobTitleTextBox.Size = new Size(436, 23);
+            jobTitleTextBox.MaxLength = 300;
+            jobTitleTextBox.Text = suggestedJobTitle ?? "";
+            Controls.Add(jobTitleTextBox);
+
+            Label helpLabel = new Label();
+            helpLabel.AutoSize = true;
+            helpLabel.Location = new Point(12, 196);
+            helpLabel.Text = "L'intitulé est extrait de la page ; vous pouvez le corriger.";
+            Controls.Add(helpLabel);
+
+            Button saveButton = new Button();
+            saveButton.Text = "Enregistrer";
+            saveButton.Location = new Point(258, 245);
+            saveButton.Size = new Size(92, 27);
+            saveButton.Click += delegate
+            {
+                string site = siteComboBox.Text.Trim();
+                string company = companyComboBox.Text.Trim();
+                string jobTitle = jobTitleTextBox.Text.Trim();
+                if (site.Length == 0)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Saisissez ou selectionnez un site d'emploi.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    siteComboBox.Focus();
+                    return;
+                }
+                if (company.Length == 0)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Saisissez ou selectionnez une entreprise.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    companyComboBox.Focus();
+                    return;
+                }
+                if (jobTitle.Length == 0)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Saisissez l'intitule du poste.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    jobTitleTextBox.Focus();
+                    return;
+                }
+                if (site.Length > 200)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Le nom du site ne peut pas depasser 200 caracteres.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    siteComboBox.Focus();
+                    return;
+                }
+                if (company.Length > 200)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Le nom de l'entreprise ne peut pas depasser 200 caracteres.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    companyComboBox.Focus();
+                    return;
+                }
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+            Controls.Add(saveButton);
+
+            Button cancelButton = new Button();
+            cancelButton.Text = "Annuler";
+            cancelButton.Location = new Point(356, 245);
+            cancelButton.Size = new Size(92, 27);
+            cancelButton.DialogResult = DialogResult.Cancel;
+            Controls.Add(cancelButton);
+
+            AcceptButton = saveButton;
+            CancelButton = cancelButton;
         }
     }
 

@@ -37,6 +37,11 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
       html: pages[0]
     });
 
+    if (result && result.cancelled === true) {
+      await notify("Enregistrement annulé", "Aucune candidature n'a été enregistrée.");
+      return;
+    }
+
     if (!result || result.ok !== true) {
       throw new Error(result && result.error
         ? result.error
