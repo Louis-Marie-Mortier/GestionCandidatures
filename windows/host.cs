@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.Serialization;
@@ -30,6 +31,15 @@ public sealed class NativeConfig
 
     [DataMember(Name = "letterTemplate")]
     public string LetterTemplate;
+
+    [DataMember(Name = "libreOfficePython")]
+    public string LibreOfficePython;
+
+    [DataMember(Name = "libreOfficeExecutable")]
+    public string LibreOfficeExecutable;
+
+    [DataMember(Name = "placeholderScript")]
+    public string PlaceholderScript;
 
 }
 
@@ -315,6 +325,11 @@ public static class NativeHost
                     string letterPath = Path.Combine(folderPath, Path.GetFileName(config.LetterTemplate));
                     File.WriteAllText(pagePath, request.Html, new UTF8Encoding(false));
                     File.Copy(config.LetterTemplate, letterPath);
+                    ReplaceLetterPlaceholders(
+                        letterPath,
+                        config,
+                        companyName,
+                        jobTitle);
 
                     FileAttributes attributes = File.GetAttributes(letterPath);
                     if ((attributes & FileAttributes.ReadOnly) != 0)
@@ -1127,6 +1142,121 @@ public static class NativeHost
     {
         byte[] payload = Serialize(value);
         File.WriteAllBytes(path, payload);
+    }
+
+    private static void ReplaceLetterPlaceholders(
+        string letterPath,
+        NativeConfig config,
+        string companyName,
+        string jobTitle)
+    {
+        if (config == null ||
+            String.IsNullOrWhiteSpace(config.LibreOfficePython) ||
+            !File.Exists(config.LibreOfficePython) ||
+            String.IsNullOrWhiteSpace(config.LibreOfficeExecutable) ||
+            !File.Exists(config.LibreOfficeExecutable) ||
+            String.IsNullOrWhiteSpace(config.PlaceholderScript) ||
+            !File.Exists(config.PlaceholderScript))
+        {
+            throw new FileNotFoundException(
+                "LibreOffice et son script UNO sont requis pour personnaliser la lettre. " +
+                "Relancez windows\\install.ps1 pour les configurer.");
+        }
+
+        ProcessStartInfo startInfo = new ProcessStartInfo();
+        startInfo.FileName = config.LibreOfficePython;
+        startInfo.Arguments =
+            QuoteCommandLineArgument(config.PlaceholderScript) + " " +
+            QuoteCommandLineArgument(config.LibreOfficeExecutable) + " " +
+            QuoteCommandLineArgument(letterPath) + " " +
+            QuoteCommandLineArgument(companyName ?? "") + " " +
+            QuoteCommandLineArgument(jobTitle ?? "");
+        startInfo.UseShellExecute = false;
+        startInfo.CreateNoWindow = true;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+
+        StringBuilder output = new StringBuilder();
+        StringBuilder error = new StringBuilder();
+        using (Process process = new Process())
+        {
+            process.StartInfo = startInfo;
+            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (args.Data != null)
+                {
+                    output.AppendLine(args.Data);
+                }
+            };
+            process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (args.Data != null)
+                {
+                    error.AppendLine(args.Data);
+                }
+            };
+
+            if (!process.Start())
+            {
+                throw new IOException("Impossible de lancer le traitement UNO de la lettre.");
+            }
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
+            if (!process.WaitForExit(120000))
+            {
+                try
+                {
+                    process.Kill();
+                }
+                catch (Exception)
+                {
+                }
+                throw new TimeoutException("LibreOffice a depasse le delai de personnalisation de la lettre.");
+            }
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+            {
+                string details = error.ToString().Trim();
+                if (details.Length == 0)
+                {
+                    details = output.ToString().Trim();
+                }
+                throw new IOException(
+                    "LibreOffice n'a pas pu personnaliser la lettre." +
+                    (details.Length > 0 ? " " + details : ""));
+            }
+        }
+    }
+
+    private static string QuoteCommandLineArgument(string value)
+    {
+        StringBuilder quoted = new StringBuilder();
+        quoted.Append('"');
+        int backslashes = 0;
+        foreach (char character in value)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+            }
+            else if (character == '"')
+            {
+                quoted.Append('\\', backslashes * 2 + 1);
+                quoted.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                quoted.Append('\\', backslashes);
+                backslashes = 0;
+                quoted.Append(character);
+            }
+        }
+        quoted.Append('\\', backslashes * 2);
+        quoted.Append('"');
+        return quoted.ToString();
     }
 
     private static byte[] ReadAll(Stream stream)

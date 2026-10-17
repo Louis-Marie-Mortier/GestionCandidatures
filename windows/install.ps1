@@ -6,6 +6,7 @@ $installDirectory = Join-Path $env:APPDATA "GestionCandidatures"
 $configPath = Join-Path $installDirectory "config.json"
 $hostExecutablePath = Join-Path $installDirectory "GestionCandidaturesHost.exe"
 $nativeManifestPath = Join-Path $installDirectory "native-host-manifest.json"
+$placeholderScriptPath = Join-Path $installDirectory "replace-letter-placeholders.py"
 $administrativeDirectory = Join-Path $env:USERPROFILE "Documents\administratifs"
 $defaultApplicationsDirectory = Join-Path $administrativeDirectory "2599_premier-emploi"
 $defaultLetterTemplate = Join-Path $administrativeDirectory "CV_lettre_generique\lettre_de_motivation_Louis-Marie_Mortier.odt"
@@ -34,8 +35,36 @@ if (-not [IO.Path]::IsPathRooted($letterTemplate)) {
     throw "Le modele de lettre doit etre un chemin absolu."
 }
 
+$libreOfficeProgramDirectories = @()
+if ($env:ProgramFiles) {
+    $libreOfficeProgramDirectories += (Join-Path $env:ProgramFiles "LibreOffice\program")
+}
+if (${env:ProgramFiles(x86)}) {
+    $libreOfficeProgramDirectories += (Join-Path ${env:ProgramFiles(x86)} "LibreOffice\program")
+}
+$sofficeCommand = Get-Command "soffice.exe" -ErrorAction SilentlyContinue
+if ($sofficeCommand) {
+    $libreOfficeProgramDirectories += [IO.Path]::GetDirectoryName($sofficeCommand.Source)
+}
+$libreOfficeProgramDirectory = $libreOfficeProgramDirectories |
+    Where-Object {
+        (Test-Path -LiteralPath (Join-Path $_ "soffice.exe") -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $_ "python.exe") -PathType Leaf)
+    } |
+    Select-Object -First 1
+if (-not $libreOfficeProgramDirectory) {
+    throw "LibreOffice avec Python UNO est requis pour personnaliser le modele. Installez LibreOffice puis relancez windows\install.ps1."
+}
+$libreOfficeExecutable = Join-Path $libreOfficeProgramDirectory "soffice.exe"
+$libreOfficePython = Join-Path $libreOfficeProgramDirectory "python.exe"
+$placeholderScriptSource = Join-Path $PSScriptRoot "replace-letter-placeholders.py"
+if (-not (Test-Path -LiteralPath $placeholderScriptSource -PathType Leaf)) {
+    throw "Le script de personnalisation UNO est introuvable."
+}
+
 [void][IO.Directory]::CreateDirectory($applicationsDirectory)
 [void][IO.Directory]::CreateDirectory($installDirectory)
+Copy-Item -LiteralPath $placeholderScriptSource -Destination $placeholderScriptPath -Force
 
 $hostSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "host.cs") -Raw
 Add-Type -TypeDefinition $hostSource `
@@ -48,6 +77,9 @@ Add-Type -TypeDefinition $hostSource `
 $config = @{
     applicationsDirectory = $applicationsDirectory
     letterTemplate = $letterTemplate
+    libreOfficeExecutable = $libreOfficeExecutable
+    libreOfficePython = $libreOfficePython
+    placeholderScript = $placeholderScriptPath
 } | ConvertTo-Json -Depth 3
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($configPath, $config, $utf8NoBom)
