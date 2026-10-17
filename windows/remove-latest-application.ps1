@@ -31,90 +31,70 @@ try {
         $ownsMutex = $true
     }
 
-    $candidates = @()
-    foreach ($folder in Get-ChildItem -LiteralPath $ApplicationsDirectory -Directory) {
-        $metadataPath = Join-Path $folder.FullName "candidature.json"
-        if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
-            continue
-        }
-
-        $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
-        if ([string]::IsNullOrWhiteSpace($metadata.url)) {
-            throw "Le fichier '$metadataPath' ne contient pas d'URL valide."
-        }
-
-        $candidates += [PSCustomObject]@{
-            Folder = $folder
-            Metadata = $metadata
-        }
-    }
-
-    if ($candidates.Count -eq 0) {
-        Write-Host "Aucune candidature enregistrée avec un fichier candidature.json."
-        return
-    }
-
-    $latest = $candidates |
-        Sort-Object @{ Expression = { $_.Folder.CreationTimeUtc }; Descending = $true },
-            @{ Expression = { $_.Folder.Name }; Descending = $true } |
-        Select-Object -First 1
-
     $csvPath = Join-Path $ApplicationsDirectory "candidatures.csv"
-    $csvRows = @()
-    $removeCsvRow = $false
-    if (Test-Path -LiteralPath $csvPath -PathType Leaf) {
-        $csvContent = Get-Content -LiteralPath $csvPath -Raw -Encoding UTF8
-        $headerLine = ($csvContent -split "\r?\n", 2)[0]
-        $header = @($headerLine.Split(';') | ForEach-Object { $_.Trim().Trim('"') })
-        $legacyHeader = @("dossier", "date_telechargement", "url", "site_emploi")
-        $companyHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise")
-        $currentHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise", "intitule_poste")
-        if ($header.Count -ne $legacyHeader.Count -and
-            $header.Count -ne $companyHeader.Count -and
-            $header.Count -ne $currentHeader.Count) {
-            throw "L'en-tete du fichier candidatures.csv est invalide."
-        }
-        $expectedHeader = if ($header.Count -eq $legacyHeader.Count) {
-            $legacyHeader
-        }
-        elseif ($header.Count -eq $companyHeader.Count) {
-            $companyHeader
-        }
-        else {
-            $currentHeader
-        }
-        for ($index = 0; $index -lt $expectedHeader.Count; $index++) {
-            if ($header[$index] -cne $expectedHeader[$index]) {
-                throw "L'en-tete du fichier candidatures.csv est invalide."
-            }
-        }
-
-        $csvRows = @(Import-Csv -LiteralPath $csvPath -Delimiter ';' -Encoding UTF8)
-        $matchingRows = @($csvRows | Where-Object { $_.dossier -ceq $latest.Folder.Name })
-        if ($matchingRows.Count -gt 1) {
-            throw "Plusieurs lignes du fichier candidatures.csv correspondent au dossier le plus recent."
-        }
-        $removeCsvRow = $matchingRows.Count -eq 1
+    if (-not (Test-Path -LiteralPath $csvPath -PathType Leaf)) {
+        throw "Le fichier candidatures.csv est introuvable ; aucune candidature ne peut etre identifiee."
     }
 
-    Write-Host "Derniere candidature : $($latest.Folder.Name)"
-    Write-Host "Site d'emploi : $($latest.Metadata.siteEmploi)"
-    Write-Host "Intitulé du poste : $($latest.Metadata.intitulePoste)"
-    Write-Host "URL : $($latest.Metadata.url)"
-    if ($removeCsvRow) {
-        Write-Host "La ligne correspondante sera egalement retiree de candidatures.csv."
+    $csvContent = Get-Content -LiteralPath $csvPath -Raw -Encoding UTF8
+    $headerLine = ($csvContent -split "\r?\n", 2)[0]
+    $header = @($headerLine.Split(';') | ForEach-Object { $_.Trim().Trim('"') })
+    $legacyHeader = @("dossier", "date_telechargement", "url", "site_emploi")
+    $companyHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise")
+    $currentHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise", "intitule_poste")
+    if ($header.Count -ne $legacyHeader.Count -and
+        $header.Count -ne $companyHeader.Count -and
+        $header.Count -ne $currentHeader.Count) {
+        throw "L'en-tete du fichier candidatures.csv est invalide."
+    }
+    $expectedHeader = if ($header.Count -eq $legacyHeader.Count) {
+        $legacyHeader
+    }
+    elseif ($header.Count -eq $companyHeader.Count) {
+        $companyHeader
     }
     else {
-        Write-Host "Aucune ligne correspondante ne figure dans candidatures.csv."
+        $currentHeader
+    }
+    for ($index = 0; $index -lt $expectedHeader.Count; $index++) {
+        if ($header[$index] -cne $expectedHeader[$index]) {
+            throw "L'en-tete du fichier candidatures.csv est invalide."
+        }
     }
 
-    $confirmation = Read-Host "Pour supprimer definitivement cette candidature, tapez SUPPRIMER"
-    if ($confirmation -cne "SUPPRIMER") {
-        Write-Host "Suppression annulee."
+    $csvRows = @(Import-Csv -LiteralPath $csvPath -Delimiter ';' -Encoding UTF8)
+    if ($csvRows.Count -eq 0) {
+        Write-Host "Aucune candidature n'est enregistree dans candidatures.csv."
         return
     }
 
-    $folderPath = [IO.Path]::GetFullPath($latest.Folder.FullName)
+    $indexedRows = @()
+    foreach ($row in $csvRows) {
+        if ([string]::IsNullOrWhiteSpace($row.dossier) -or
+            [string]::IsNullOrWhiteSpace($row.url)) {
+            throw "Une ligne du fichier candidatures.csv ne contient pas de dossier ou d'URL."
+        }
+        $downloadedAt = [DateTime]::MinValue
+        if (-not [DateTime]::TryParseExact(
+            $row.date_telechargement,
+            "yyyy-MM-dd HH:mm:ss",
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None,
+            [ref]$downloadedAt)) {
+            throw "La date d'une candidature dans candidatures.csv est invalide."
+        }
+        $indexedRows += [PSCustomObject]@{
+            Row = $row
+            DateDownloaded = $downloadedAt
+        }
+    }
+
+    $latest = $indexedRows |
+        Sort-Object @{ Expression = { $_.DateDownloaded }; Descending = $true },
+            @{ Expression = { $_.Row.dossier }; Descending = $true } |
+        Select-Object -First 1
+    $latestRow = $latest.Row
+    $folderPath = [IO.Path]::GetFullPath((Join-Path $ApplicationsDirectory $latestRow.dossier))
     $parentPath = [IO.Path]::GetDirectoryName($folderPath)
     if (-not [string]::Equals(
         $parentPath,
@@ -122,7 +102,39 @@ try {
         [StringComparison]::OrdinalIgnoreCase)) {
         throw "Le dossier cible n'est pas un sous-dossier direct du dossier des candidatures."
     }
-    if (($latest.Folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    if (-not (Test-Path -LiteralPath $folderPath -PathType Container)) {
+        throw "Le dossier '$($latestRow.dossier)' indique par le CSV est introuvable."
+    }
+    $latestFolder = Get-Item -LiteralPath $folderPath
+    if (($latestFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Le dossier cible est un lien ou un point de montage ; suppression refusee."
+    }
+
+    $matchingRows = @($csvRows | Where-Object { $_.dossier -ceq $latestRow.dossier })
+    if ($matchingRows.Count -gt 1) {
+        throw "Plusieurs lignes du fichier candidatures.csv correspondent au dossier le plus recent."
+    }
+    Write-Host "Derniere candidature : $($latestRow.dossier)"
+    Write-Host "Site d'emploi : $($latestRow.site_emploi)"
+    Write-Host "Intitulé du poste : $($latestRow.intitule_poste)"
+    Write-Host "URL : $($latestRow.url)"
+    Write-Host "La ligne correspondante sera egalement retiree de candidatures.csv."
+
+    $confirmation = Read-Host "Pour supprimer definitivement cette candidature, tapez SUPPRIMER"
+    if ($confirmation -cne "SUPPRIMER") {
+        Write-Host "Suppression annulee."
+        return
+    }
+
+    $folderPath = [IO.Path]::GetFullPath($latestFolder.FullName)
+    $parentPath = [IO.Path]::GetDirectoryName($folderPath)
+    if (-not [string]::Equals(
+        $parentPath,
+        $ApplicationsDirectory,
+        [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Le dossier cible n'est pas un sous-dossier direct du dossier des candidatures."
+    }
+    if (($latestFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw "Le dossier cible est un lien ou un point de montage ; suppression refusee."
     }
 
@@ -132,25 +144,21 @@ try {
     $backupCsvPath = $null
     $csvUpdated = $false
     try {
-        if ($removeCsvRow) {
-            $remainingRows = @($csvRows | Where-Object { $_.dossier -cne $latest.Folder.Name })
-            if ($remainingRows.Count -gt 0) {
-                $csvLines = @($remainingRows | ConvertTo-Csv -NoTypeInformation -Delimiter ';')
-            }
-            else {
-                $csvLines = @((@($expectedHeader | ForEach-Object { '"' + $_ + '"' }) -join ';'))
-            }
-            $updatedCsv = [string]::Join([Environment]::NewLine, $csvLines) + [Environment]::NewLine
-            $temporaryCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
-            $backupCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".bak"
-            [IO.File]::WriteAllText($temporaryCsvPath, $updatedCsv, (New-Object System.Text.UTF8Encoding($true)))
+        $remainingRows = @($csvRows | Where-Object { $_.dossier -cne $latestRow.dossier })
+        if ($remainingRows.Count -gt 0) {
+            $csvLines = @($remainingRows | ConvertTo-Csv -NoTypeInformation -Delimiter ';')
         }
+        else {
+            $csvLines = @((@($expectedHeader | ForEach-Object { '"' + $_ + '"' }) -join ';'))
+        }
+        $updatedCsv = [string]::Join([Environment]::NewLine, $csvLines) + [Environment]::NewLine
+        $temporaryCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
+        $backupCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".bak"
+        [IO.File]::WriteAllText($temporaryCsvPath, $updatedCsv, (New-Object System.Text.UTF8Encoding($true)))
 
         [IO.Directory]::Move($folderPath, $temporaryFolderPath)
-        if ($removeCsvRow) {
-            [IO.File]::Replace($temporaryCsvPath, $csvPath, $backupCsvPath)
-            $csvUpdated = $true
-        }
+        [IO.File]::Replace($temporaryCsvPath, $csvPath, $backupCsvPath)
+        $csvUpdated = $true
 
         [IO.Directory]::Delete($temporaryFolderPath, $true)
         if ($csvUpdated) {

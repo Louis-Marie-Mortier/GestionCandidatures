@@ -227,40 +227,16 @@ public static class NativeHost
         {
             throw new InvalidDataException("Firefox n'a pas fourni une URL HTTP ou HTTPS valide.");
         }
+
         string normalizedUrl = pageUri.AbsoluteUri;
-
-        string alreadySavedFolder = FindExistingCandidature(config.ApplicationsDirectory, normalizedUrl);
-        if (alreadySavedFolder != null)
-        {
-            return new NativeResponse
-            {
-                Ok = true,
-                Duplicate = true,
-                FolderName = Path.GetFileName(alreadySavedFolder)
-            };
-        }
-
-        List<ApplicationRecord> knownApplications = ReadKnownApplications(config.ApplicationsDirectory);
-        string siteName;
-        string companyName;
-        string jobTitle;
-        using (SelectionForm form = new SelectionForm(
-            pageUri,
-            GetKnownSites(knownApplications),
-            GetSuggestedSite(pageUri, knownApplications),
-            GetKnownCompanies(knownApplications),
-            ExtractJobTitle(request.Html)))
-        {
-            if (form.ShowDialog() != DialogResult.OK)
-            {
-                return new NativeResponse { Cancelled = true };
-            }
-            siteName = form.SiteName;
-            companyName = form.CompanyValue;
-            jobTitle = form.JobTitle;
-        }
-
         string title = GetSafeName(request.Title);
+        string folderName = null;
+        string folderPath = null;
+        string siteName = null;
+        string companyName = null;
+        string jobTitle = null;
+        string metadataPath = null;
+        CandidatureMetadata metadata = null;
         using (Mutex mutex = new Mutex(false, @"Local\GestionCandidatures.UrlIndex"))
         {
             bool ownsMutex = false;
@@ -275,27 +251,60 @@ public static class NativeHost
                     ownsMutex = true;
                 }
 
-                string existingFolder = FindExistingCandidature(config.ApplicationsDirectory, normalizedUrl);
-                if (existingFolder != null)
+                List<ApplicationRecord> knownApplications = ReadKnownApplications(config.ApplicationsDirectory);
+                ApplicationRecord existingApplication = FindExistingCandidature(knownApplications, normalizedUrl);
+                if (existingApplication != null)
                 {
                     return new NativeResponse
                     {
                         Ok = true,
                         Duplicate = true,
-                        FolderName = Path.GetFileName(existingFolder)
+                        FolderName = existingApplication.FolderName
                     };
                 }
 
                 DateTime downloadedAt = DateTime.Now;
                 string timestamp = downloadedAt.ToString("yyyy-MM-dd_HH-mm-ss");
                 string baseFolderName = timestamp + " - " + title;
-                string folderName = baseFolderName;
-                string folderPath = Path.Combine(config.ApplicationsDirectory, folderName);
+                using (SelectionForm form = new SelectionForm(
+                    pageUri,
+                    GetKnownSites(knownApplications),
+                    GetSuggestedSite(pageUri, knownApplications),
+                    GetKnownCompanies(knownApplications),
+                    ExtractJobTitle(request.Html),
+                    baseFolderName))
+                {
+                    if (form.ShowDialog() != DialogResult.OK)
+                    {
+                        return new NativeResponse { Cancelled = true };
+                    }
+                    siteName = form.SiteName;
+                    companyName = form.CompanyValue;
+                    jobTitle = form.JobTitle;
+                    baseFolderName = form.FolderName;
+                }
+
+                folderName = baseFolderName;
+                string applicationsRoot = EnsureTrailingSeparator(config.ApplicationsDirectory);
+                folderPath = Path.GetFullPath(Path.Combine(applicationsRoot, folderName));
+                if (!String.Equals(
+                    EnsureTrailingSeparator(Path.GetDirectoryName(folderPath)),
+                    applicationsRoot,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("Le nom du dossier doit rester directement dans le dossier des candidatures.");
+                }
                 int suffix = 2;
                 while (Directory.Exists(folderPath) || File.Exists(folderPath))
                 {
-                    folderName = baseFolderName + " (" + suffix + ")";
-                    folderPath = Path.Combine(config.ApplicationsDirectory, folderName);
+                    string suffixText = " (" + suffix + ")";
+                    if (baseFolderName.Length + suffixText.Length > 255)
+                    {
+                        throw new IOException(
+                            "Un dossier portant ce nom existe deja et le suffixe depasserait la limite de 255 caracteres.");
+                    }
+                    folderName = baseFolderName + suffixText;
+                    folderPath = Path.GetFullPath(Path.Combine(applicationsRoot, folderName));
                     suffix++;
                 }
 
@@ -313,19 +322,18 @@ public static class NativeHost
                         File.SetAttributes(letterPath, attributes & ~FileAttributes.ReadOnly);
                     }
 
-                    WriteJson(
-                        Path.Combine(folderPath, "candidature.json"),
-                        new CandidatureMetadata
-                        {
-                            Url = normalizedUrl,
-                            SiteEmploi = siteName,
-                            Entreprise = companyName,
-                            IntitulePoste = jobTitle
-                        });
+                    metadata = new CandidatureMetadata
+                    {
+                        Url = normalizedUrl,
+                        SiteEmploi = siteName,
+                        Entreprise = companyName,
+                        IntitulePoste = jobTitle
+                    };
+                    metadataPath = Path.Combine(folderPath, "candidature.json");
 
                     AppendCentralCsv(
                         config.ApplicationsDirectory,
-                        folderPath,
+                        knownApplications,
                         new ApplicationRecord
                         {
                             FolderName = folderName,
@@ -354,13 +362,6 @@ public static class NativeHost
                     }
                     throw;
                 }
-
-                return new NativeResponse
-                {
-                    Ok = true,
-                    FolderName = folderName,
-                    SiteName = siteName
-                };
             }
             finally
             {
@@ -370,6 +371,26 @@ public static class NativeHost
                 }
             }
         }
+
+        try
+        {
+            WriteJson(metadataPath, metadata);
+        }
+        catch (Exception exception)
+        {
+            throw new IOException(
+                "La candidature a ete enregistree dans candidatures.csv et son dossier a ete cree, " +
+                "mais le fichier de sauvegarde candidature.json n'a pas pu etre ecrit : " +
+                exception.Message,
+                exception);
+        }
+
+        return new NativeResponse
+        {
+            Ok = true,
+            FolderName = folderName,
+            SiteName = siteName
+        };
     }
 
     private static List<ApplicationRecord> ReadKnownApplications(string applicationsDirectory)
@@ -404,44 +425,12 @@ public static class NativeHost
                     DateDownloaded = rows[index][1],
                     Url = rows[index][2],
                     SiteEmploi = rows[index][3],
-                    Entreprise = columnCount >= 5 ? rows[index][4] : "",
-                    IntitulePoste = columnCount == 6 ? rows[index][5] : ""
+                    Entreprise = rows[index][4],
+                    IntitulePoste = rows[index][5]
                 });
             }
         }
 
-        if (!Directory.Exists(applicationsDirectory))
-        {
-            return applications;
-        }
-
-        foreach (string folder in Directory.GetDirectories(applicationsDirectory))
-        {
-            string metadataPath = Path.Combine(folder, "candidature.json");
-            if (!File.Exists(metadataPath))
-            {
-                continue;
-            }
-
-            CandidatureMetadata metadata;
-            using (FileStream stream = File.OpenRead(metadataPath))
-            {
-                metadata = Deserialize<CandidatureMetadata>(ReadAll(stream));
-            }
-
-            if (metadata != null && !String.IsNullOrWhiteSpace(metadata.Url))
-            {
-                applications.Add(new ApplicationRecord
-                {
-                    FolderName = Path.GetFileName(folder),
-                    DateDownloaded = GetFolderDate(Path.GetFileName(folder)),
-                    Url = metadata.Url,
-                    SiteEmploi = metadata.SiteEmploi,
-                    Entreprise = metadata.Entreprise,
-                    IntitulePoste = metadata.IntitulePoste
-                });
-            }
-        }
         return applications;
     }
 
@@ -521,66 +510,13 @@ public static class NativeHost
 
     private static void AppendCentralCsv(
         string applicationsDirectory,
-        string newFolderPath,
+        List<ApplicationRecord> existingApplications,
         ApplicationRecord newRecord)
     {
         string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
         string content = CsvHeader + Environment.NewLine;
-        List<ApplicationRecord> indexedApplications = new List<ApplicationRecord>();
-        if (File.Exists(csvPath))
+        foreach (ApplicationRecord application in existingApplications)
         {
-            string existingContent;
-            using (StreamReader reader = new StreamReader(csvPath, Encoding.UTF8, true))
-            {
-                existingContent = reader.ReadToEnd();
-            }
-            List<string[]> rows = ParseCsv(existingContent);
-            int columnCount = GetCsvColumnCount(rows);
-            if (columnCount == 0)
-            {
-                throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
-            }
-            for (int index = 1; index < rows.Count; index++)
-            {
-                if (rows[index].Length != columnCount)
-                {
-                    throw new InvalidDataException(
-                        "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
-                }
-                ApplicationRecord application = new ApplicationRecord
-                {
-                    FolderName = rows[index][0],
-                    DateDownloaded = rows[index][1],
-                    Url = rows[index][2],
-                    SiteEmploi = rows[index][3],
-                    Entreprise = columnCount >= 5 ? rows[index][4] : "",
-                    IntitulePoste = columnCount == 6 ? rows[index][5] : ""
-                };
-                indexedApplications.Add(application);
-                content = AddCsvLine(content, new string[]
-                {
-                    application.FolderName,
-                    application.DateDownloaded,
-                    application.Url,
-                    application.SiteEmploi,
-                    application.Entreprise,
-                    application.IntitulePoste
-                });
-            }
-        }
-
-        List<ApplicationRecord> existingFiles = ReadKnownApplications(applicationsDirectory);
-        foreach (ApplicationRecord application in existingFiles)
-        {
-            if (String.Equals(
-                    Path.GetFullPath(Path.Combine(applicationsDirectory, application.FolderName ?? "")),
-                    Path.GetFullPath(newFolderPath),
-                    StringComparison.OrdinalIgnoreCase) ||
-                String.IsNullOrWhiteSpace(application.Url) ||
-                HasSameUrl(indexedApplications, application.Url))
-            {
-                continue;
-            }
             content = AddCsvLine(content, new string[]
             {
                 application.FolderName ?? "",
@@ -590,7 +526,6 @@ public static class NativeHost
                 application.Entreprise ?? "",
                 application.IntitulePoste ?? ""
             });
-            indexedApplications.Add(application);
         }
 
         content = AddCsvLine(content, new string[]
@@ -607,29 +542,17 @@ public static class NativeHost
 
     private static int GetCsvColumnCount(List<string[]> rows)
     {
-        if (rows.Count == 0 || rows[0].Length < 4 ||
+        if (rows.Count == 0 || rows[0].Length < 6 ||
             rows[0][0] != "dossier" ||
             rows[0][1] != "date_telechargement" ||
             rows[0][2] != "url" ||
-            rows[0][3] != "site_emploi")
+            rows[0][3] != "site_emploi" ||
+            rows[0][4] != "entreprise" ||
+            rows[0][5] != "intitule_poste")
         {
             return 0;
         }
-        if (rows[0].Length == 4)
-        {
-            return 4;
-        }
-        if (rows[0].Length == 5 && rows[0][4] == "entreprise")
-        {
-            return 5;
-        }
-        if (rows[0].Length == 6 &&
-            rows[0][4] == "entreprise" &&
-            rows[0][5] == "intitule_poste")
-        {
-            return 6;
-        }
-        return 0;
+        return 6;
     }
 
     private static string ExtractJobTitle(string html)
@@ -786,45 +709,6 @@ public static class NativeHost
         return decoded;
     }
 
-    private static bool HasSameUrl(List<ApplicationRecord> applications, string requestedUrl)
-    {
-        foreach (ApplicationRecord application in applications)
-        {
-            Uri existingUri;
-            Uri requestedUri;
-            if (Uri.TryCreate(application.Url, UriKind.Absolute, out existingUri) &&
-                Uri.TryCreate(requestedUrl, UriKind.Absolute, out requestedUri) &&
-                Uri.Compare(
-                    existingUri,
-                    requestedUri,
-                    UriComponents.AbsoluteUri,
-                    UriFormat.UriEscaped,
-                    StringComparison.Ordinal) == 0)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static string GetFolderDate(string folderName)
-    {
-        if (folderName != null && folderName.Length >= 19)
-        {
-            DateTime folderDate;
-            if (DateTime.TryParseExact(
-                folderName.Substring(0, 19),
-                "yyyy-MM-dd_HH-mm-ss",
-                System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None,
-                out folderDate))
-            {
-                return folderDate.ToString("yyyy-MM-dd HH:mm:ss");
-            }
-        }
-        return "";
-    }
-
     private static string AddCsvLine(string content, string[] fields)
     {
         if (content.Length > 0 && !content.EndsWith("\n", StringComparison.Ordinal))
@@ -953,6 +837,7 @@ public static class NativeHost
         private readonly ComboBox siteComboBox;
         private readonly ComboBox companyComboBox;
         private readonly TextBox jobTitleTextBox;
+        private readonly TextBox folderNameTextBox;
 
         public string SiteName
         {
@@ -969,15 +854,21 @@ public static class NativeHost
             get { return jobTitleTextBox.Text.Trim(); }
         }
 
+        public string FolderName
+        {
+            get { return folderNameTextBox.Text.Trim(); }
+        }
+
         public SelectionForm(
             Uri pageUri,
             List<string> knownSites,
             string suggestedSite,
             List<string> knownCompanies,
-            string suggestedJobTitle)
+            string suggestedJobTitle,
+            string defaultFolderName)
         {
             Text = "Enregistrer une candidature";
-            ClientSize = new Size(460, 290);
+            ClientSize = new Size(460, 330);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -1047,15 +938,30 @@ public static class NativeHost
             helpLabel.Text = "L'intitulé est extrait de la page ; vous pouvez le corriger.";
             Controls.Add(helpLabel);
 
+            Label folderNameLabel = new Label();
+            folderNameLabel.AutoSize = true;
+            folderNameLabel.Location = new Point(12, 222);
+            folderNameLabel.Text = "Nom du dossier";
+            Controls.Add(folderNameLabel);
+
+            folderNameTextBox = new TextBox();
+            folderNameTextBox.Location = new Point(12, 242);
+            folderNameTextBox.Size = new Size(436, 23);
+            folderNameTextBox.MaxLength = 255;
+            folderNameTextBox.Text = defaultFolderName ?? "";
+            Controls.Add(folderNameTextBox);
+
             Button saveButton = new Button();
             saveButton.Text = "Enregistrer";
-            saveButton.Location = new Point(258, 245);
+            saveButton.Location = new Point(258, 285);
             saveButton.Size = new Size(92, 27);
             saveButton.Click += delegate
             {
                 string site = siteComboBox.Text.Trim();
                 string company = companyComboBox.Text.Trim();
                 string jobTitle = jobTitleTextBox.Text.Trim();
+                string folderName = folderNameTextBox.Text.Trim();
+                string folderNameError = GetFolderNameValidationError(folderName);
                 if (site.Length == 0)
                 {
                     MessageBox.Show(
@@ -1111,6 +1017,17 @@ public static class NativeHost
                     companyComboBox.Focus();
                     return;
                 }
+                if (folderNameError != null)
+                {
+                    MessageBox.Show(
+                        this,
+                        folderNameError,
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    folderNameTextBox.Focus();
+                    return;
+                }
                 DialogResult = DialogResult.OK;
                 Close();
             };
@@ -1118,7 +1035,7 @@ public static class NativeHost
 
             Button cancelButton = new Button();
             cancelButton.Text = "Annuler";
-            cancelButton.Location = new Point(356, 245);
+            cancelButton.Location = new Point(356, 285);
             cancelButton.Size = new Size(92, 27);
             cancelButton.DialogResult = DialogResult.Cancel;
             Controls.Add(cancelButton);
@@ -1128,41 +1045,81 @@ public static class NativeHost
         }
     }
 
-    private static string FindExistingCandidature(string applicationsDirectory, string requestedUrl)
+    private static ApplicationRecord FindExistingCandidature(
+        List<ApplicationRecord> applications,
+        string requestedUrl)
     {
-        if (!Directory.Exists(applicationsDirectory))
+        Uri requestedUri;
+        if (!Uri.TryCreate(requestedUrl, UriKind.Absolute, out requestedUri))
         {
             return null;
         }
 
-        foreach (string folder in Directory.GetDirectories(applicationsDirectory))
+        foreach (ApplicationRecord application in applications)
         {
-            string metadataPath = Path.Combine(folder, "candidature.json");
-            if (!File.Exists(metadataPath))
-            {
-                continue;
-            }
-
-            CandidatureMetadata metadata;
-            using (FileStream stream = File.OpenRead(metadataPath))
-            {
-                metadata = Deserialize<CandidatureMetadata>(ReadAll(stream));
-            }
-
             Uri storedUri;
-            if (metadata != null &&
-                Uri.TryCreate(metadata.Url, UriKind.Absolute, out storedUri) &&
+            if (application != null &&
+                Uri.TryCreate(application.Url, UriKind.Absolute, out storedUri) &&
                 Uri.Compare(
                     storedUri,
-                    new Uri(requestedUrl),
+                    requestedUri,
                     UriComponents.AbsoluteUri,
                     UriFormat.UriEscaped,
                     StringComparison.Ordinal) == 0)
             {
-                return folder;
+                return application;
             }
         }
 
+        return null;
+    }
+
+    private static string EnsureTrailingSeparator(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        if (!fullPath.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) &&
+            !fullPath.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+        {
+            fullPath += Path.DirectorySeparatorChar;
+        }
+        return fullPath;
+    }
+
+    private static string GetFolderNameValidationError(string folderName)
+    {
+        if (String.IsNullOrWhiteSpace(folderName))
+        {
+            return "Saisissez un nom pour le dossier.";
+        }
+        if (folderName.Length > 255)
+        {
+            return "Le nom du dossier ne peut pas depasser 255 caracteres.";
+        }
+        if (folderName == "." || folderName == ".." ||
+            folderName[folderName.Length - 1] == '.' ||
+            folderName[folderName.Length - 1] == ' ')
+        {
+            return "Le nom du dossier ne peut pas se terminer par un point ou un espace.";
+        }
+        foreach (char invalidCharacter in Path.GetInvalidFileNameChars())
+        {
+            if (folderName.IndexOf(invalidCharacter) >= 0)
+            {
+                return "Le nom du dossier contient un caractere interdit.";
+            }
+        }
+        if (folderName.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
+            folderName.IndexOf(Path.AltDirectorySeparatorChar) >= 0)
+        {
+            return "Le nom doit désigner un dossier directement dans le dossier des candidatures.";
+        }
+        if (Regex.IsMatch(
+            folderName,
+            @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$",
+            RegexOptions.IgnoreCase))
+        {
+            return "Ce nom est réservé par Windows.";
+        }
         return null;
     }
 
