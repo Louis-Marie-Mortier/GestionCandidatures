@@ -22,7 +22,10 @@ Le script compile et installe le compagnon C# dans `%APPDATA%\GestionCandidature
 
 Pour l'essayer sans la signer, ouvrez `about:debugging#/runtime/this-firefox` dans Firefox, choisissez **Charger un module complémentaire temporaire…**, puis sélectionnez `extension\manifest.json`. Ce chargement temporaire ne survit pas au redémarrage de Firefox.
 
-Pour une installation durable dans Firefox standard, l'extension doit être signée par Mozilla : empaquetez le contenu du dossier `extension` en XPI, soumettez-le sur [addons.mozilla.org](https://addons.mozilla.org/developers/) pour signature, puis installez le XPI signé. Conservez l'identifiant `gestioncandidatures@example.com` : le compagnon n'accepte que cet identifiant. Le chargement temporaire ci-dessus utilise déjà cet identifiant.
+Pour une installation durable dans Firefox standard, l'extension doit être signée par Mozilla : Ouvrez le XPI signé trouvable dans la dernière Release qui ajoutera automatiquement l'extension.
+Sinon, empaquetez le contenu du dossier `extension` en ZIP, soumettez-le sur [addons.mozilla.org](https://addons.mozilla.org/developers/) pour signature, puis installez le XPI signé. Conservez l'identifiant `gestioncandidatures@example.com` : le compagnon n'accepte que cet identifiant. Le chargement temporaire ci-dessus utilise déjà cet identifiant.
+
+Le XPI signé est trouvable dans la dernière Release.
 
 Une fois l'extension active, faites un clic droit sur la page et choisissez **Ajouter à mes candidatures**. La fenêtre propose le nom d'hôte de la page, ou le site précédemment associé à cette adresse. Pour le site d'emploi et l'entreprise, la liste contient les valeurs déjà enregistrées ; vous pouvez en choisir une ou saisir une nouvelle valeur. L'intitulé est recherché dans les données structurées de l'offre, le premier titre `h1`, les métadonnées puis le titre HTML de la page ; il est prérempli dans un champ modifiable. Le nom du dossier est également prérempli et peut être modifié ; il doit rester un nom de dossier simple (sans chemin). L'entreprise, l'intitulé et le nom du dossier sont obligatoires. Le bouton **Annuler** abandonne l'enregistrement.
 
