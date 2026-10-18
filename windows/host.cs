@@ -272,15 +272,17 @@ public static class NativeHost
                         FolderName = existingApplication.FolderName
                     };
                 }
-
                 DateTime downloadedAt = DateTime.Now;
                 string timestamp = downloadedAt.ToString("yyyy-MM-dd_HH-mm-ss");
                 string baseFolderName = timestamp + " - " + title;
+                List<string> knownSites = GetKnownSites(knownApplications);
+                List<string> knownCompanies = GetKnownCompanies(knownApplications);
                 using (SelectionForm form = new SelectionForm(
                     pageUri,
-                    GetKnownSites(knownApplications),
+                    knownSites,
                     GetSuggestedSite(pageUri, knownApplications),
-                    GetKnownCompanies(knownApplications),
+                    knownCompanies,
+                    GetSuggestedCompany(request.Html, knownCompanies),
                     ExtractJobTitle(request.Html),
                     baseFolderName))
                 {
@@ -521,6 +523,40 @@ public static class NativeHost
             }
         }
         return false;
+    }
+
+    private static string GetSuggestedCompany(string htmlContent, List<string> companies)
+    {
+        string suggestedCompany = null;
+        int maxCount = 0;
+        foreach (string company in companies)
+        {
+            if (company.Length > 0)
+            {
+                MatchCollection occurrences = Regex.Matches(htmlContent,
+                    CompanyNameRegex(company),
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (occurrences.Count > maxCount)
+                {
+                    maxCount = occurrences.Count;
+                    suggestedCompany = company;
+                }
+            }
+        }
+        return suggestedCompany;
+    }
+
+    private static string CompanyNameRegex(string companyName)
+    {
+        string[] words = companyName.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int index = 0; index < words.Length; index++)
+        {
+            words[index] = Regex.Escape(words[index])
+                .Replace("é", "[ée]")
+                .Replace("è", "[èe]")
+                .Replace("à", "[àa]");
+        }
+        return String.Join(@"[\s._-]?", words);
     }
 
     private static void AppendCentralCsv(
@@ -879,6 +915,7 @@ public static class NativeHost
             List<string> knownSites,
             string suggestedSite,
             List<string> knownCompanies,
+            string suggestedCompany,
             string suggestedJobTitle,
             string defaultFolderName)
         {
@@ -932,6 +969,7 @@ public static class NativeHost
             {
                 companyComboBox.Items.Add(company);
             }
+            companyComboBox.Text = suggestedCompany;
             Controls.Add(companyComboBox);
 
             Label jobTitleLabel = new Label();

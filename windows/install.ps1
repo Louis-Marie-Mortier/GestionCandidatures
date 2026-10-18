@@ -66,7 +66,7 @@ if (-not (Test-Path -LiteralPath $placeholderScriptSource -PathType Leaf)) {
 [void][IO.Directory]::CreateDirectory($installDirectory)
 Copy-Item -LiteralPath $placeholderScriptSource -Destination $placeholderScriptPath -Force
 
-$hostSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "host.cs") -Raw
+$hostSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "host.cs") -Raw -Encoding UTF8
 Add-Type -TypeDefinition $hostSource `
     -Language CSharp `
     -OutputAssembly $hostExecutablePath `
