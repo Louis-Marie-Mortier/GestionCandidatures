@@ -1,6 +1,12 @@
+# Prérequis
+
+Ce programme est conçu pour fonctionner dans un environnement "mozilla firefox - windows - libreoffice"
+
 # Gestion des candidatures depuis Firefox
 
-Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier le site d'emploi proposé, de choisir une entreprise connue ou d'en saisir une nouvelle, et de corriger l'intitulé du poste détecté dans la page. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie le modèle de lettre et met à jour le registre central.
+Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier le site d'emploi proposé, de choisir une entreprise connue ou d'en saisir une nouvelle, et de corriger l'intitulé du poste détecté dans la page. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie et instancie le modèle de lettre, et met à jour le registre central.
+
+# installation
 
 ## Installation du compagnon Windows
 
@@ -30,7 +36,7 @@ Pour supprimer la candidature ajoutée le plus récemment, lancez `powershell -E
 
 Après une mise à jour du compagnon, fermez puis rouvrez Firefox pour qu'il relise son manifeste Native Messaging. Si Firefox signale une propriété `args` inattendue, relancez `windows\install.ps1` avec la version actuelle du projet : les versions récentes de Firefox n'acceptent plus cette propriété et l'installateur compile un exécutable compagnon sans arguments.
 
-## Limites
+# Limites
 
 - Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
 - Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.
