@@ -41,6 +41,9 @@ public sealed class NativeConfig
     [DataMember(Name = "placeholderScript")]
     public string PlaceholderScript;
 
+    [DataMember(Name = "registryScript")]
+    public string RegistryScript;
+
 }
 
 [DataContract]
@@ -81,21 +84,31 @@ public sealed class CandidatureMetadata
     public string IntitulePoste;
 }
 
+[DataContract]
 public sealed class ApplicationRecord
 {
+    [DataMember(Name = "folderName")]
     public string FolderName;
+
+    [DataMember(Name = "dateDownloaded")]
     public string DateDownloaded;
+
+    [DataMember(Name = "url")]
     public string Url;
+
+    [DataMember(Name = "siteEmploi")]
     public string SiteEmploi;
+
+    [DataMember(Name = "entreprise")]
     public string Entreprise;
+
+    [DataMember(Name = "intitulePoste")]
     public string IntitulePoste;
 }
 
 public static class NativeHost
 {
     private const int MaxMessageLength = 67108864;
-    private const string CsvHeader = "dossier;date_telechargement;url;site_emploi;entreprise;intitule_poste";
-
     [STAThread]
     public static int Main()
     {
@@ -261,7 +274,7 @@ public static class NativeHost
                     ownsMutex = true;
                 }
 
-                List<ApplicationRecord> knownApplications = ReadKnownApplications(config.ApplicationsDirectory);
+                List<ApplicationRecord> knownApplications = ReadKnownApplications(config);
                 ApplicationRecord existingApplication = FindExistingCandidature(knownApplications, normalizedUrl);
                 if (existingApplication != null)
                 {
@@ -348,9 +361,8 @@ public static class NativeHost
                     };
                     metadataPath = Path.Combine(folderPath, "candidature.json");
 
-                    AppendCentralCsv(
-                        config.ApplicationsDirectory,
-                        knownApplications,
+                    AppendCentralOds(
+                        config,
                         new ApplicationRecord
                         {
                             FolderName = folderName,
@@ -396,7 +408,7 @@ public static class NativeHost
         catch (Exception exception)
         {
             throw new IOException(
-                "La candidature a ete enregistree dans candidatures.csv et son dossier a ete cree, " +
+                "La candidature a ete enregistree dans candidatures.ods et son dossier a ete cree, " +
                 "mais le fichier de sauvegarde candidature.json n'a pas pu etre ecrit : " +
                 exception.Message,
                 exception);
@@ -410,45 +422,9 @@ public static class NativeHost
         };
     }
 
-    private static List<ApplicationRecord> ReadKnownApplications(string applicationsDirectory)
+    private static List<ApplicationRecord> ReadKnownApplications(NativeConfig config)
     {
-        List<ApplicationRecord> applications = new List<ApplicationRecord>();
-        string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
-        if (File.Exists(csvPath))
-        {
-            string content;
-            using (StreamReader reader = new StreamReader(csvPath, Encoding.UTF8, true))
-            {
-                content = reader.ReadToEnd();
-            }
-
-            List<string[]> rows = ParseCsv(content);
-            int columnCount = GetCsvColumnCount(rows);
-            if (columnCount == 0)
-            {
-                throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
-            }
-
-            for (int index = 1; index < rows.Count; index++)
-            {
-                if (rows[index].Length != columnCount)
-                {
-                    throw new InvalidDataException(
-                        "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
-                }
-                applications.Add(new ApplicationRecord
-                {
-                    FolderName = rows[index][0],
-                    DateDownloaded = rows[index][1],
-                    Url = rows[index][2],
-                    SiteEmploi = rows[index][3],
-                    Entreprise = rows[index][4],
-                    IntitulePoste = rows[index][5]
-                });
-            }
-        }
-
-        return applications;
+        return RunRegistryScript<List<ApplicationRecord>>(config, "list", null);
     }
 
     private static List<string> GetKnownSites(List<ApplicationRecord> applications)
@@ -559,51 +535,105 @@ public static class NativeHost
         return String.Join(@"[\s._-]?", words);
     }
 
-    private static void AppendCentralCsv(
-        string applicationsDirectory,
-        List<ApplicationRecord> existingApplications,
-        ApplicationRecord newRecord)
+    private static void AppendCentralOds(NativeConfig config, ApplicationRecord newRecord)
     {
-        string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
-        string content = CsvHeader + Environment.NewLine;
-        foreach (ApplicationRecord application in existingApplications)
-        {
-            content = AddCsvLine(content, new string[]
-            {
-                application.FolderName ?? "",
-                application.DateDownloaded ?? "",
-                application.Url,
-                application.SiteEmploi ?? "",
-                application.Entreprise ?? "",
-                application.IntitulePoste ?? ""
-            });
-        }
-
-        content = AddCsvLine(content, new string[]
-        {
-            newRecord.FolderName,
-            newRecord.DateDownloaded,
-            newRecord.Url,
-            newRecord.SiteEmploi,
-            newRecord.Entreprise,
-            newRecord.IntitulePoste
-        });
-        WriteTextAtomically(csvPath, content);
+        RunRegistryScript<List<ApplicationRecord>>(config, "append", newRecord);
     }
 
-    private static int GetCsvColumnCount(List<string[]> rows)
+    private static T RunRegistryScript<T>(
+        NativeConfig config,
+        string operation,
+        ApplicationRecord record)
     {
-        if (rows.Count == 0 || rows[0].Length < 6 ||
-            rows[0][0] != "dossier" ||
-            rows[0][1] != "date_telechargement" ||
-            rows[0][2] != "url" ||
-            rows[0][3] != "site_emploi" ||
-            rows[0][4] != "entreprise" ||
-            rows[0][5] != "intitule_poste")
+        if (config == null ||
+            String.IsNullOrWhiteSpace(config.LibreOfficePython) ||
+            !File.Exists(config.LibreOfficePython) ||
+            String.IsNullOrWhiteSpace(config.LibreOfficeExecutable) ||
+            !File.Exists(config.LibreOfficeExecutable) ||
+            String.IsNullOrWhiteSpace(config.RegistryScript) ||
+            !File.Exists(config.RegistryScript))
         {
-            return 0;
+            throw new FileNotFoundException(
+                "LibreOffice et son script UNO de gestion du registre sont requis. " +
+                "Relancez windows\\install.ps1 pour les configurer.");
         }
-        return 6;
+
+        string odsPath = Path.Combine(config.ApplicationsDirectory, "candidatures.ods");
+        string payload = record == null
+            ? ""
+            : Convert.ToBase64String(Serialize(record));
+
+        ProcessStartInfo startInfo = new ProcessStartInfo();
+        startInfo.FileName = config.LibreOfficePython;
+        startInfo.Arguments =
+            QuoteCommandLineArgument(config.RegistryScript) + " " +
+            QuoteCommandLineArgument(config.LibreOfficeExecutable) + " " +
+            QuoteCommandLineArgument(operation) + " " +
+            QuoteCommandLineArgument(odsPath) + " " +
+            QuoteCommandLineArgument(payload);
+        startInfo.UseShellExecute = false;
+        startInfo.CreateNoWindow = true;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+
+        StringBuilder output = new StringBuilder();
+        StringBuilder error = new StringBuilder();
+        using (Process process = new Process())
+        {
+            process.StartInfo = startInfo;
+            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (args.Data != null)
+                {
+                    output.AppendLine(args.Data);
+                }
+            };
+            process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (args.Data != null)
+                {
+                    error.AppendLine(args.Data);
+                }
+            };
+
+            if (!process.Start())
+            {
+                throw new IOException("Impossible de lancer le traitement UNO du registre.");
+            }
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            if (!process.WaitForExit(120000))
+            {
+                try
+                {
+                    process.Kill();
+                }
+                catch (Exception)
+                {
+                }
+                throw new TimeoutException("LibreOffice a depasse le delai de mise a jour du registre.");
+            }
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+            {
+                string details = error.ToString().Trim();
+                if (details.Length == 0)
+                {
+                    details = output.ToString().Trim();
+                }
+                throw new IOException(
+                    "LibreOffice n'a pas pu traiter le registre candidatures.ods." +
+                    (details.Length > 0 ? " " + details : ""));
+            }
+        }
+
+        string json = output.ToString().Trim();
+        if (json.Length == 0)
+        {
+            throw new InvalidDataException("Le traitement UNO du registre n'a retourne aucun resultat.");
+        }
+        return Deserialize<T>(Encoding.UTF8.GetBytes(json));
     }
 
     private static string ExtractJobTitle(string html)
@@ -760,129 +790,6 @@ public static class NativeHost
         return decoded;
     }
 
-    private static string AddCsvLine(string content, string[] fields)
-    {
-        if (content.Length > 0 && !content.EndsWith("\n", StringComparison.Ordinal))
-        {
-            content += Environment.NewLine;
-        }
-        for (int index = 0; index < fields.Length; index++)
-        {
-            if (index > 0)
-            {
-                content += ";";
-            }
-            content += "\"" + (fields[index] ?? "").Replace("\"", "\"\"") + "\"";
-        }
-        return content + Environment.NewLine;
-    }
-
-    private static List<string[]> ParseCsv(string content)
-    {
-        List<string[]> rows = new List<string[]>();
-        List<string> row = new List<string>();
-        StringBuilder field = new StringBuilder();
-        bool inQuotes = false;
-        for (int index = 0; index < content.Length; index++)
-        {
-            char current = content[index];
-            if (inQuotes)
-            {
-                if (current == '"')
-                {
-                    if (index + 1 < content.Length && content[index + 1] == '"')
-                    {
-                        field.Append('"');
-                        index++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
-                }
-                else
-                {
-                    field.Append(current);
-                }
-            }
-            else if (current == '"')
-            {
-                if (field.Length != 0)
-                {
-                    throw new InvalidDataException("Le fichier candidatures.csv contient un champ mal forme.");
-                }
-                inQuotes = true;
-            }
-            else if (current == ';')
-            {
-                row.Add(field.ToString());
-                field.Length = 0;
-            }
-            else if (current == '\r' || current == '\n')
-            {
-                row.Add(field.ToString());
-                field.Length = 0;
-                if (row.Count > 1 || row[0].Length > 0)
-                {
-                    rows.Add(row.ToArray());
-                }
-                row.Clear();
-                if (current == '\r' && index + 1 < content.Length && content[index + 1] == '\n')
-                {
-                    index++;
-                }
-            }
-            else
-            {
-                field.Append(current);
-            }
-        }
-        if (inQuotes)
-        {
-            throw new InvalidDataException("Le fichier candidatures.csv contient un champ non termine.");
-        }
-        if (field.Length > 0 || row.Count > 0)
-        {
-            row.Add(field.ToString());
-            rows.Add(row.ToArray());
-        }
-        return rows;
-    }
-
-    private static void WriteTextAtomically(string path, string content)
-    {
-        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporaryPath, content, new UTF8Encoding(true));
-            if (File.Exists(path))
-            {
-                File.Replace(temporaryPath, path, null);
-            }
-            else
-            {
-                File.Move(temporaryPath, path);
-            }
-        }
-        catch (Exception writeException)
-        {
-            if (File.Exists(temporaryPath))
-            {
-                try
-                {
-                    File.Delete(temporaryPath);
-                }
-                catch (Exception cleanupException)
-                {
-                    throw new IOException(
-                        writeException.Message + " Le fichier temporaire n'a pas pu etre supprime : " +
-                        cleanupException.Message,
-                        writeException);
-                }
-            }
-            throw;
-        }
-    }
     public sealed class SelectionForm : Form
     {
         private readonly ComboBox siteComboBox;

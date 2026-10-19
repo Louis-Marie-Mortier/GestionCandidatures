@@ -4,24 +4,63 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ([string]::IsNullOrWhiteSpace($ApplicationsDirectory)) {
-    $configPath = Join-Path $env:APPDATA "GestionCandidatures\config.json"
-    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
-        throw "Configuration absente. Relancez windows\install.ps1 ou indiquez -ApplicationsDirectory."
-    }
+$configPath = Join-Path $env:APPDATA "GestionCandidatures\config.json"
+if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+    throw "Configuration absente. Relancez windows\install.ps1 ou indiquez -ApplicationsDirectory."
+}
+$config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
 
-    $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+if ([string]::IsNullOrWhiteSpace($ApplicationsDirectory)) {
     $ApplicationsDirectory = $config.applicationsDirectory
 }
-
 if ([string]::IsNullOrWhiteSpace($ApplicationsDirectory) -or
     -not (Test-Path -LiteralPath $ApplicationsDirectory -PathType Container)) {
     throw "Le dossier des candidatures est introuvable."
 }
+if ([string]::IsNullOrWhiteSpace($config.libreOfficePython) -or
+    -not (Test-Path -LiteralPath $config.libreOfficePython -PathType Leaf) -or
+    [string]::IsNullOrWhiteSpace($config.libreOfficeExecutable) -or
+    -not (Test-Path -LiteralPath $config.libreOfficeExecutable -PathType Leaf) -or
+    [string]::IsNullOrWhiteSpace($config.registryScript) -or
+    -not (Test-Path -LiteralPath $config.registryScript -PathType Leaf)) {
+    throw "LibreOffice et son script UNO de gestion du registre sont requis. Relancez windows\install.ps1."
+}
 
 $ApplicationsDirectory = [IO.Path]::GetFullPath($ApplicationsDirectory)
+$odsPath = Join-Path $ApplicationsDirectory "candidatures.ods"
 $mutex = New-Object System.Threading.Mutex($false, "Local\GestionCandidatures.UrlIndex")
 $ownsMutex = $false
+
+function Invoke-RegistryOperation {
+    param(
+        [string]$Operation,
+        [object]$Payload
+    )
+
+    $payloadJson = "null"
+    if ($null -ne $Payload) {
+        $payloadJson = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
+    }
+    $payloadBase64 = [Convert]::ToBase64String(
+        [Text.Encoding]::UTF8.GetBytes($payloadJson))
+    $output = & $config.libreOfficePython `
+        $config.registryScript `
+        $config.libreOfficeExecutable `
+        $Operation `
+        $odsPath `
+        $payloadBase64 2>&1
+    $exitCode = $LASTEXITCODE
+    $outputText = [string]::Join([Environment]::NewLine, @($output))
+    if ($exitCode -ne 0) {
+        throw "Le traitement UNO du registre a echoue : $outputText"
+    }
+    try {
+        return (ConvertFrom-Json -InputObject $outputText)
+    }
+    catch {
+        throw "Le traitement UNO du registre a retourne une reponse invalide : $outputText"
+    }
+}
 
 try {
     try {
@@ -31,57 +70,26 @@ try {
         $ownsMutex = $true
     }
 
-    $csvPath = Join-Path $ApplicationsDirectory "candidatures.csv"
-    if (-not (Test-Path -LiteralPath $csvPath -PathType Leaf)) {
-        throw "Le fichier candidatures.csv est introuvable ; aucune candidature ne peut etre identifiee."
-    }
-
-    $csvContent = Get-Content -LiteralPath $csvPath -Raw -Encoding UTF8
-    $headerLine = ($csvContent -split "\r?\n", 2)[0]
-    $header = @($headerLine.Split(';') | ForEach-Object { $_.Trim().Trim('"') })
-    $legacyHeader = @("dossier", "date_telechargement", "url", "site_emploi")
-    $companyHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise")
-    $currentHeader = @("dossier", "date_telechargement", "url", "site_emploi", "entreprise", "intitule_poste")
-    if ($header.Count -ne $legacyHeader.Count -and
-        $header.Count -ne $companyHeader.Count -and
-        $header.Count -ne $currentHeader.Count) {
-        throw "L'en-tete du fichier candidatures.csv est invalide."
-    }
-    $expectedHeader = if ($header.Count -eq $legacyHeader.Count) {
-        $legacyHeader
-    }
-    elseif ($header.Count -eq $companyHeader.Count) {
-        $companyHeader
-    }
-    else {
-        $currentHeader
-    }
-    for ($index = 0; $index -lt $expectedHeader.Count; $index++) {
-        if ($header[$index] -cne $expectedHeader[$index]) {
-            throw "L'en-tete du fichier candidatures.csv est invalide."
-        }
-    }
-
-    $csvRows = @(Import-Csv -LiteralPath $csvPath -Delimiter ';' -Encoding UTF8)
-    if ($csvRows.Count -eq 0) {
-        Write-Host "Aucune candidature n'est enregistree dans candidatures.csv."
+    $applications = @(Invoke-RegistryOperation -Operation "list" -Payload $null)
+    if ($applications.Count -eq 0) {
+        Write-Host "Aucune candidature n'est enregistree dans candidatures.ods."
         return
     }
 
     $indexedRows = @()
-    foreach ($row in $csvRows) {
-        if ([string]::IsNullOrWhiteSpace($row.dossier) -or
+    foreach ($row in $applications) {
+        if ([string]::IsNullOrWhiteSpace($row.folderName) -or
             [string]::IsNullOrWhiteSpace($row.url)) {
-            throw "Une ligne du fichier candidatures.csv ne contient pas de dossier ou d'URL."
+            throw "Une ligne du classeur candidatures.ods ne contient pas de dossier ou d'URL."
         }
         $downloadedAt = [DateTime]::MinValue
         if (-not [DateTime]::TryParseExact(
-            $row.date_telechargement,
+            $row.dateDownloaded,
             "yyyy-MM-dd HH:mm:ss",
             [Globalization.CultureInfo]::InvariantCulture,
             [Globalization.DateTimeStyles]::None,
             [ref]$downloadedAt)) {
-            throw "La date d'une candidature dans candidatures.csv est invalide."
+            throw "La date d'une candidature dans candidatures.ods est invalide."
         }
         $indexedRows += [PSCustomObject]@{
             Row = $row
@@ -91,10 +99,10 @@ try {
 
     $latest = $indexedRows |
         Sort-Object @{ Expression = { $_.DateDownloaded }; Descending = $true },
-            @{ Expression = { $_.Row.dossier }; Descending = $true } |
+            @{ Expression = { $_.Row.folderName }; Descending = $true } |
         Select-Object -First 1
     $latestRow = $latest.Row
-    $folderPath = [IO.Path]::GetFullPath((Join-Path $ApplicationsDirectory $latestRow.dossier))
+    $folderPath = [IO.Path]::GetFullPath((Join-Path $ApplicationsDirectory $latestRow.folderName))
     $parentPath = [IO.Path]::GetDirectoryName($folderPath)
     if (-not [string]::Equals(
         $parentPath,
@@ -103,22 +111,22 @@ try {
         throw "Le dossier cible n'est pas un sous-dossier direct du dossier des candidatures."
     }
     if (-not (Test-Path -LiteralPath $folderPath -PathType Container)) {
-        throw "Le dossier '$($latestRow.dossier)' indique par le CSV est introuvable."
+        throw "Le dossier '$($latestRow.folderName)' indique par le classeur est introuvable."
     }
     $latestFolder = Get-Item -LiteralPath $folderPath
     if (($latestFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw "Le dossier cible est un lien ou un point de montage ; suppression refusee."
     }
 
-    $matchingRows = @($csvRows | Where-Object { $_.dossier -ceq $latestRow.dossier })
+    $matchingRows = @($applications | Where-Object { $_.folderName -ceq $latestRow.folderName })
     if ($matchingRows.Count -gt 1) {
-        throw "Plusieurs lignes du fichier candidatures.csv correspondent au dossier le plus recent."
+        throw "Plusieurs lignes du classeur candidatures.ods correspondent au dossier le plus recent."
     }
-    Write-Host "Derniere candidature : $($latestRow.dossier)"
-    Write-Host "Site d'emploi : $($latestRow.site_emploi)"
-    Write-Host "Intitulé du poste : $($latestRow.intitule_poste)"
+    Write-Host "Derniere candidature : $($latestRow.folderName)"
+    Write-Host "Site d'emploi : $($latestRow.siteEmploi)"
+    Write-Host "Intitulé du poste : $($latestRow.intitulePoste)"
     Write-Host "URL : $($latestRow.url)"
-    Write-Host "La ligne correspondante sera egalement retiree de candidatures.csv."
+    Write-Host "La ligne correspondante sera egalement retiree de candidatures.ods."
 
     $confirmation = Read-Host "Pour supprimer definitivement cette candidature, tapez SUPPRIMER"
     if ($confirmation -cne "SUPPRIMER") {
@@ -140,34 +148,17 @@ try {
 
     $temporaryFolderName = ".suppression-" + [Guid]::NewGuid().ToString("N")
     $temporaryFolderPath = Join-Path $ApplicationsDirectory $temporaryFolderName
-    $temporaryCsvPath = $null
-    $backupCsvPath = $null
-    $csvUpdated = $false
+    $odsUpdated = $false
     try {
-        $remainingRows = @($csvRows | Where-Object { $_.dossier -cne $latestRow.dossier })
-        if ($remainingRows.Count -gt 0) {
-            $csvLines = @($remainingRows | ConvertTo-Csv -NoTypeInformation -Delimiter ';')
-        }
-        else {
-            $csvLines = @((@($expectedHeader | ForEach-Object { '"' + $_ + '"' }) -join ';'))
-        }
-        $updatedCsv = [string]::Join([Environment]::NewLine, $csvLines) + [Environment]::NewLine
-        $temporaryCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
-        $backupCsvPath = $csvPath + "." + [Guid]::NewGuid().ToString("N") + ".bak"
-        [IO.File]::WriteAllText($temporaryCsvPath, $updatedCsv, (New-Object System.Text.UTF8Encoding($true)))
-
         [IO.Directory]::Move($folderPath, $temporaryFolderPath)
-        [IO.File]::Replace($temporaryCsvPath, $csvPath, $backupCsvPath)
-        $csvUpdated = $true
-
+        [void](Invoke-RegistryOperation -Operation "remove" -Payload $latestRow.folderName)
+        $odsUpdated = $true
         [IO.Directory]::Delete($temporaryFolderPath, $true)
-        if ($csvUpdated) {
-            [IO.File]::Delete($backupCsvPath)
-        }
         Write-Host "Candidature supprimee."
     }
     catch {
-        if (-not $csvUpdated -and (Test-Path -LiteralPath $temporaryFolderPath -PathType Container)) {
+        if (-not $odsUpdated -and
+            (Test-Path -LiteralPath $temporaryFolderPath -PathType Container)) {
             try {
                 [IO.Directory]::Move($temporaryFolderPath, $folderPath)
             }
@@ -175,19 +166,11 @@ try {
                 throw "La suppression a echoue et le dossier n'a pas pu etre remis en place. Dossier restant : '$temporaryFolderPath'. Erreur : $($_.Exception.Message)"
             }
         }
-        elseif ($csvUpdated -and (Test-Path -LiteralPath $temporaryFolderPath -PathType Container)) {
-            throw "La ligne CSV a ete retiree, mais le dossier temporaire n'a pas pu etre supprime : '$temporaryFolderPath'. Erreur : $($_.Exception.Message)"
+        elseif ($odsUpdated -and
+            (Test-Path -LiteralPath $temporaryFolderPath -PathType Container)) {
+            throw "La ligne ODS a ete retiree, mais le dossier temporaire n'a pas pu etre supprime : '$temporaryFolderPath'. Erreur : $($_.Exception.Message)"
         }
         throw
-    }
-    finally {
-        if ($temporaryCsvPath -and (Test-Path -LiteralPath $temporaryCsvPath -PathType Leaf)) {
-            Remove-Item -LiteralPath $temporaryCsvPath -ErrorAction Stop
-        }
-        if ($backupCsvPath -and (Test-Path -LiteralPath $backupCsvPath -PathType Leaf) -and
-            -not (Test-Path -LiteralPath $temporaryFolderPath -PathType Container)) {
-            Remove-Item -LiteralPath $backupCsvPath -ErrorAction Stop
-        }
     }
 }
 finally {

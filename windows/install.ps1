@@ -7,6 +7,7 @@ $configPath = Join-Path $installDirectory "config.json"
 $hostExecutablePath = Join-Path $installDirectory "GestionCandidaturesHost.exe"
 $nativeManifestPath = Join-Path $installDirectory "native-host-manifest.json"
 $placeholderScriptPath = Join-Path $installDirectory "replace-letter-placeholders.py"
+$registryScriptPath = Join-Path $installDirectory "manage-applications-ods.py"
 $administrativeDirectory = Join-Path $env:USERPROFILE "Documents\administratifs"
 $defaultApplicationsDirectory = Join-Path $administrativeDirectory "2599_premier-emploi"
 $defaultLetterTemplate = Join-Path $administrativeDirectory "CV_lettre_generique\lettre_de_motivation_Louis-Marie_Mortier.odt"
@@ -61,10 +62,15 @@ $placeholderScriptSource = Join-Path $PSScriptRoot "replace-letter-placeholders.
 if (-not (Test-Path -LiteralPath $placeholderScriptSource -PathType Leaf)) {
     throw "Le script de personnalisation UNO est introuvable."
 }
+$registryScriptSource = Join-Path $PSScriptRoot "manage-applications-ods.py"
+if (-not (Test-Path -LiteralPath $registryScriptSource -PathType Leaf)) {
+    throw "Le script UNO de gestion du registre est introuvable."
+}
 
 [void][IO.Directory]::CreateDirectory($applicationsDirectory)
 [void][IO.Directory]::CreateDirectory($installDirectory)
 Copy-Item -LiteralPath $placeholderScriptSource -Destination $placeholderScriptPath -Force
+Copy-Item -LiteralPath $registryScriptSource -Destination $registryScriptPath -Force
 
 $hostSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "host.cs") -Raw -Encoding UTF8
 Add-Type -TypeDefinition $hostSource `
@@ -80,6 +86,7 @@ $config = @{
     libreOfficeExecutable = $libreOfficeExecutable
     libreOfficePython = $libreOfficePython
     placeholderScript = $placeholderScriptPath
+    registryScript = $registryScriptPath
 } | ConvertTo-Json -Depth 3
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($configPath, $config, $utf8NoBom)
