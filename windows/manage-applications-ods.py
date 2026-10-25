@@ -143,15 +143,9 @@ def read_sheet_records(sheet):
     return records
 
 
-def write_records_to_sheet(sheet, records):
-    rows = [HEADERS]
-    rows.extend(record_to_row(record) for record in records)
-    cursor = sheet.createCursor()
-    cursor.gotoEndOfUsedArea(True)
-    last_used_row = cursor.getRangeAddress().EndRow + 1
-    last_row = max(last_used_row, len(rows))
-    sheet.getCellRangeByName("A1:F{0}".format(last_row)).clearContents(31)
-    sheet.getCellRangeByName("A1:F{0}".format(len(rows))).setDataArray(tuple(rows))
+def append_record_to_sheet(sheet, record):
+    sheet.getRows().insertByIndex(1, 1)
+    sheet.getCellRangeByName("A2:F2").setDataArray((record_to_row(record),))
 
 
 def remove_record_row(sheet, folder_name):
@@ -192,7 +186,6 @@ def save_ods(document, ods_path):
 
 
 def create_registry(desktop, ods_path):
-    records = []
     document = desktop.loadComponentFromURL(
         "private:factory/scalc",
         "_blank",
@@ -204,7 +197,7 @@ def create_registry(desktop, ods_path):
     try:
         sheet = document.getSheets().getByIndex(0)
         sheet.setName("Candidatures")
-        write_records_to_sheet(sheet, records)
+        sheet.getCellRangeByName("A1:F1").setDataArray((HEADERS,))
         save_ods(document, ods_path)
         document = None
     finally:
@@ -273,14 +266,13 @@ def execute(executable, operation, ods_path, payload):
             }
             if not record["folderName"] or not record["dateDownloaded"] or not record["url"]:
                 raise ValueError("La candidature a ajouter ne contient pas les champs obligatoires.")
+            append_record_to_sheet(sheet, record)
+            save_ods(document, ods_path)
+            document = None
             records.append(record)
+            return records
         else:
             raise ValueError("Operation de registre UNO inconnue: " + operation)
-
-        write_records_to_sheet(sheet, records)
-        save_ods(document, ods_path)
-        document = None
-        return records
     finally:
         try:
             if document is not None:
