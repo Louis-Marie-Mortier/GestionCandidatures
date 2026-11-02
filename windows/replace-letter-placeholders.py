@@ -166,16 +166,17 @@ def replace_placeholders(executable, document_path, replacements):
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise ValueError(
-            "Usage: replace-letter-placeholders.py soffice.com document.odt company title"
+            "Usage: replace-letter-placeholders.py soffice.com document.odt company localisation title"
         )
-    executable, document_path, company, title = sys.argv[1:]
+    executable, document_path, company, localisation, title = sys.argv[1:]
     replace_placeholders(
         executable,
         document_path,
         {
             "Nom de l'entreprise": company,
+            "Lieu de l'entreprise": localisation,
             "Intitulé de l'offre": title,
         },
     )

@@ -15,11 +15,12 @@ import uno
 
 HEADERS = (
     "dossier",
-    "date_telechargement",
+    "date de telechargement",
     "url",
-    "site_emploi",
+    "site d'emploi",
     "entreprise",
-    "intitule_poste",
+    "lieu",
+    "intitule du poste",
 )
 
 
@@ -102,6 +103,7 @@ def record_to_row(record):
         record.get("url") or "",
         record.get("siteEmploi") or "",
         record.get("entreprise") or "",
+        record.get("lieu") or "",
         record.get("intitulePoste") or "",
     )
 
@@ -138,14 +140,15 @@ def read_sheet_records(sheet):
             "url": values[2],
             "siteEmploi": values[3],
             "entreprise": values[4],
-            "intitulePoste": values[5],
+            "lieu": values[5],
+            "intitulePoste": values[6],
         })
     return records
 
 
 def append_record_to_sheet(sheet, record):
     sheet.getRows().insertByIndex(1, 1)
-    sheet.getCellRangeByName("A2:F2").setDataArray((record_to_row(record),))
+    sheet.getCellRangeByName("A2:G2").setDataArray((record_to_row(record),))
 
 
 def remove_record_row(sheet, folder_name):
@@ -262,6 +265,7 @@ def execute(executable, operation, ods_path, payload):
                 "url": payload.get("url") or "",
                 "siteEmploi": payload.get("siteEmploi") or "",
                 "entreprise": payload.get("entreprise") or "",
+                "lieu": payload.get("lieu") or "",
                 "intitulePoste": payload.get("intitulePoste") or "",
             }
             if not record["folderName"] or not record["dateDownloaded"] or not record["url"]:
