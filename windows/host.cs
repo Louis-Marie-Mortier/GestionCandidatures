@@ -446,7 +446,7 @@ public static class NativeHost
                         "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
                 }
                 else
-                {   
+                {
                     applications.Add(new ApplicationRecord
                     {
                         FolderName = rows[index][0],
