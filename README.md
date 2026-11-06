@@ -10,13 +10,9 @@ Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de
 
 ## Installation du compagnon Windows
 
-Une seule configuration est nécessaire :
+Pour construire l'installateur, compilez `windows\install.iss` avec Inno Setup (par exemple `ISCC.exe .\windows\install.iss`). Le préprocesseur Inno lance automatiquement `windows\precompilation.ps1` pour compiler le compagnon C# ; l'exécutable généré dans `windows\build` est ensuite intégré à l'installateur. Il n'est pas nécessaire de distribuer les sources C# ou PowerShell aux utilisateurs.
 
-1. Ouvrez PowerShell dans le dossier du projet.
-2. Lancez `powershell -ExecutionPolicy Bypass -File .\windows\install.ps1`.
-3. Indiquez le dossier parent de vos candidatures et le chemin complet de votre modèle ODT, ou appuyez sur Entrée pour accepter les chemins proposés par défaut.
-
-Le script compile et installe le compagnon C# dans `%APPDATA%\GestionCandidatures`, copie son script UNO et enregistre le compagnon dans le profil Firefox Windows. La personnalisation ODT nécessite LibreOffice installé avec son interpréteur Python UNO ; l'installateur le recherche dans les emplacements d'installation standard. Le compagnon s'appuie sur le compilateur C# de Windows PowerShell ; il ne nécessite ni SDK .NET, ni Node.js, ni droits administrateur. Relancez-le pour modifier les chemins configurés.
+L'assistant permet de choisir le dossier parent des candidatures ainsi que le modèle ODT. Le modèle générique est fourni par défaut, mais un autre fichier ODT peut être sélectionné. L'installation place le compagnon dans `%APPDATA%\GestionCandidatures`, copie le script UNO et enregistre le compagnon auprès de Firefox. À la fin, l'installateur ouvre le XPI pour permettre l'installation de l'extension. La personnalisation ODT nécessite LibreOffice installé avec son interpréteur Python UNO ; l'installateur vérifie sa présence dans les emplacements standard et dans `PATH`. La compilation et l'installation ne nécessitent ni SDK .NET, ni Node.js, ni droits administrateur.
 
 ## Installation de l'extension
 
@@ -37,11 +33,11 @@ Chaque nouveau dossier contient également `candidature.json`, une copie de sauv
 
 Pour supprimer la candidature ajoutée le plus récemment, lancez `powershell -ExecutionPolicy Bypass -File .\windows\remove-latest-application.ps1` depuis le dossier du projet. Le script se base sur la date du CSV, affiche le dossier, le site, l'intitulé et l'URL avant de demander de taper exactement `SUPPRIMER`, puis retire le dossier et son entrée du registre. Pour tester ou utiliser un autre répertoire, vous pouvez fournir `-ApplicationsDirectory "C:\chemin\des\candidatures"`.
 
-Après une mise à jour du compagnon, fermez puis rouvrez Firefox pour qu'il relise son manifeste Native Messaging. Si Firefox signale une propriété `args` inattendue, relancez `windows\install.ps1` avec la version actuelle du projet : les versions récentes de Firefox n'acceptent plus cette propriété et l'installateur compile un exécutable compagnon sans arguments.
+Après une mise à jour du compagnon, reconstruisez et relancez l'installateur, puis fermez et rouvrez Firefox pour qu'il relise son manifeste Native Messaging.
 
 # Limites
 
 - Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
 - Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.
 - L'association automatique d'un site connu se fonde sur l'hôte exact de l'URL ; si plusieurs noms ont été utilisés pour le même hôte, le formulaire propose plutôt le nom d'hôte.
-- Pour modifier les chemins, relancez `windows\install.ps1`. Les dossiers déjà créés ne sont pas modifiés.
+- Pour modifier les chemins configurés, relancez l'installateur et sélectionnez les nouveaux chemins. Les candidatures déjà enregistrées ne sont pas déplacées.

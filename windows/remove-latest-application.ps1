@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($ApplicationsDirectory)) {
     $configPath = Join-Path $env:APPDATA "GestionCandidatures\config.json"
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
-        throw "Configuration absente. Relancez windows\install.ps1 ou indiquez -ApplicationsDirectory."
+        throw "Configuration absente. Relancez l'installateur ou indiquez -ApplicationsDirectory."
     }
 
     $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json

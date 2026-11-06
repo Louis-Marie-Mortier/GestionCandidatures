@@ -217,7 +217,7 @@ public static class NativeHost
         string configPath = Path.Combine(appDataDirectory, "GestionCandidatures", "config.json");
         if (!File.Exists(configPath))
         {
-            throw new FileNotFoundException("Configuration absente. Relancez windows\\install.ps1.");
+            throw new FileNotFoundException("Configuration absente. Relancez l'installateur.");
         }
 
         NativeConfig config;
@@ -1256,7 +1256,7 @@ public static class NativeHost
         {
             throw new FileNotFoundException(
                 "LibreOffice et son script UNO sont requis pour personnaliser la lettre. " +
-                "Relancez windows\\install.ps1 pour les configurer.");
+                "Relancez l'installateur pour les configurer.");
         }
 
         ProcessStartInfo startInfo = new ProcessStartInfo
