@@ -173,7 +173,7 @@ begin
     '');
   ApplicationsPage.Add('');
   ApplicationsPage.Values[0] :=
-    ExpandConstant('{userdocs}\administratifs\2599_premier-emploi');
+    ExpandConstant('{userdocs}\Candidatures');
 
   LetterPage := CreateInputFilePage(
     ApplicationsPage.ID,
@@ -190,7 +190,7 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = LetterPage.ID) and (LetterPage.Values[0] = '') then
     LetterPage.Values[0] :=
-      AddBackslash(ExpandConstant('{app}')) + BundledLetterName;
+      AddBackslash(ApplicationsPage.Values[0]) + BundledLetterName;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
