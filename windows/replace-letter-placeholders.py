@@ -1,3 +1,4 @@
+import argparse
 import os
 import shutil
 import socket
@@ -5,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 
 import uno
 
@@ -83,7 +83,7 @@ def connect_to_libreoffice(executable, profile):
     )
 
 
-def replace_placeholders(executable, document_path, replacements):
+def replace_placeholders(executable, document_path, replacements, check_only=False):
     if not os.path.isfile(document_path):
         raise FileNotFoundError("Document ODT introuvable: " + document_path)
 
@@ -104,7 +104,7 @@ def replace_placeholders(executable, document_path, replacements):
             0,
             (
                 make_property("Hidden", True),
-                make_property("ReadOnly", False),
+                make_property("ReadOnly", check_only),
                 make_property("UpdateDocMode", 3),
             ),
         )
@@ -123,16 +123,14 @@ def replace_placeholders(executable, document_path, replacements):
 
         found = set()
         for placeholder, anchor in matching_fields:
-            anchor.setString(replacements[placeholder])
+            if not check_only:
+                anchor.setString(replacements[placeholder])
             found.add(placeholder)
 
         missing = sorted(set(replacements) - found)
-        if missing:
-            raise RuntimeError(
-                "Champs placeholder absents du document: " + ", ".join(missing)
-            )
-
-        document.store()
+        if not check_only:
+            document.store()
+        return len(missing)
     finally:
         try:
             if document is not None:
@@ -166,20 +164,42 @@ def replace_placeholders(executable, document_path, replacements):
 
 
 def main():
-    if len(sys.argv) != 6:
-        raise ValueError(
-            "Usage: replace-letter-placeholders.py soffice.com document.odt company localisation title"
-        )
-    executable, document_path, company, localisation, title = sys.argv[1:]
-    replace_placeholders(
-        executable,
-        document_path,
-        {
-            "Nom de l'entreprise": company,
-            "Lieu de l'entreprise": localisation,
-            "Intitulé de l'offre": title,
-        },
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--executable", required=True)
+    parser.add_argument("--document", required=True)
+    parser.add_argument("--company")
+    parser.add_argument("--location")
+    parser.add_argument("--title")
+    parser.add_argument("--last-name")
+    parser.add_argument("--first-name")
+    parser.add_argument("--result-file")
+    parser.add_argument("--check-only", action="store_true")
+    arguments = parser.parse_args()
+
+    replacements = {}
+    if arguments.company is not None:
+        replacements["Nom de l'entreprise"] = arguments.company
+    if arguments.location is not None:
+        replacements["Lieu de l'entreprise"] = arguments.location
+    if arguments.title is not None:
+        replacements["Intitulé de l'offre"] = arguments.title
+    if arguments.last_name is not None:
+        replacements["Nom"] = arguments.last_name
+    if arguments.first_name is not None:
+        replacements["Prénom"] = arguments.first_name
+    if not replacements:
+        parser.error("Indiquez au moins un champ à pré-instancier.")
+
+    missing_count = replace_placeholders(
+        arguments.executable,
+        arguments.document,
+        replacements,
+        arguments.check_only,
     )
+    if arguments.result_file:
+        with open(arguments.result_file, "w", encoding="ascii") as result_file:
+            result_file.write(str(missing_count))
+    print(missing_count)
 
 
 if __name__ == "__main__":
@@ -187,5 +207,4 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         print(str(error), file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
         sys.exit(1)

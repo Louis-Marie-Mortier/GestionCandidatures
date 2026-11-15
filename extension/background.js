@@ -51,7 +51,13 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
     if (result.duplicate) {
       await notify("Candidature déjà trouvée", result.folderName);
     } else {
-      await notify("Candidature enregistrée", result.folderName);
+      let message = result.folderName;
+      if (Number.isInteger(result.missingPlaceholdersCount) &&
+          result.missingPlaceholdersCount > 0) {
+        message += " — " + result.missingPlaceholdersCount
+          + " champ(s) placeholder non trouvé(s).";
+      }
+      await notify("Candidature enregistrée", message);
     }
   } catch (error) {
     await notify("Impossible d'ajouter la candidature", error.message);

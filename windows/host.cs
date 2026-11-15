@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.SymbolStore;
 using System.Drawing;
 using System.IO;
 using System.Net;
@@ -10,6 +11,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using System.Globalization;
+using System.Reflection;
 
 [DataContract]
 public sealed class NativeRequest
@@ -30,8 +33,11 @@ public sealed class NativeConfig
     [DataMember(Name = "applicationsDirectory")]
     public string ApplicationsDirectory;
 
-    [DataMember(Name = "letterTemplate")]
-    public string LetterTemplate;
+    [DataMember(Name = "letterTemplatesDirectory")]
+    public string LetterTemplatesDirectory;
+
+    [DataMember(Name = "availableLetterLanguages")]
+    public List<string> AvailableLetterLanguages;
 
     [DataMember(Name = "libreOfficePython")]
     public string LibreOfficePython;
@@ -50,11 +56,11 @@ public sealed class NativeResponse
     [DataMember(Name = "ok")]
     public bool Ok;
 
+    [DataMember(Name = "missingPlaceholdersCount")]
+    public int MissingPlaceholdersCount;
+
     [DataMember(Name = "folderName", EmitDefaultValue = false)]
     public string FolderName;
-
-    [DataMember(Name = "jobBoardName", EmitDefaultValue = false)]
-    public string JobBoardName;
 
     [DataMember(Name = "error", EmitDefaultValue = false)]
     public string Error;
@@ -71,35 +77,42 @@ public sealed class CandidatureMetadata
 {
     [DataMember(Name = "url")]
     public string Url;
-
     [DataMember(Name = "siteEmploi", EmitDefaultValue = false)]
     public string SiteEmploi;
-
     [DataMember(Name = "entreprise", EmitDefaultValue = false)]
     public string Entreprise;
-
     [DataMember(Name = "lieu", EmitDefaultValue = false)]
     public string Lieu;
-
     [DataMember(Name = "intitulePoste", EmitDefaultValue = false)]
     public string IntitulePoste;
+    [DataMember(Name = "langue des documents", Order = 7)]
+    public string LangueDocuments;
 }
 
+[DataContract]
 public sealed class ApplicationRecord
 {
+    [DataMember(Name = "dossier", Order = 0)]
     public string FolderName;
+    [DataMember(Name = "date de telechargement", Order = 1)]
     public string DateDownloaded;
+    [DataMember(Name = "url", Order = 2)]
     public string Url;
+    [DataMember(Name = "site d'emploi", Order = 3)]
     public string SiteEmploi;
+    [DataMember(Name = "entreprise", Order = 4)]
     public string Entreprise;
+    [DataMember(Name = "lieu", Order = 5)]
     public string Lieu;
+    [DataMember(Name = "intitule du poste", Order = 6)]
     public string IntitulePoste;
+    [DataMember(Name = "langue des documents", Order = 7)]
+    public string LangueDocuments;
 }
 
 public static class NativeHost
 {
     private const int MaxMessageLength = 67108864;
-    private const string CsvHeader = "dossier;date de telechargement;url;site d'emploi;entreprise;lieu;intitule du poste";
 
     [STAThread]
     public static int Main()
@@ -202,7 +215,7 @@ public static class NativeHost
         }
     }
 
-    private static NativeResponse SaveApplication(NativeRequest request)
+    private static NativeResponse SaveApplication(NativeRequest request) 
     {
         if (request == null || String.IsNullOrWhiteSpace(request.Html))
         {
@@ -231,53 +244,65 @@ public static class NativeHost
             throw new InvalidDataException("Le dossier des candidatures n'est pas configure.");
         }
 
-        if (String.IsNullOrWhiteSpace(config.LetterTemplate) || !File.Exists(config.LetterTemplate))
+        if (String.IsNullOrWhiteSpace(config.LetterTemplatesDirectory) ||
+            !Directory.Exists(config.LetterTemplatesDirectory))
         {
-            throw new FileNotFoundException("Le modele de lettre configure est introuvable.");
+            throw new DirectoryNotFoundException("Le dossier des lettres configure est introuvable.");
         }
 
         Uri pageUri;
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out pageUri) ||
             (pageUri.Scheme != Uri.UriSchemeHttp && pageUri.Scheme != Uri.UriSchemeHttps))
-        {
+{
             throw new InvalidDataException("Firefox n'a pas fourni une URL HTTP ou HTTPS valide.");
         }
 
+        Dictionary<string, List<string>> fichier_lettres =
+            new Dictionary<string, List<string>>();
+        foreach (string language in Directory.GetDirectories(config.LetterTemplatesDirectory))
+        {
+            string languageName = Path.GetFileName(language);
+            if (config.AvailableLetterLanguages != null &&
+                !ContainsIgnoreCase(config.AvailableLetterLanguages, languageName))
+            {
+                continue;
+            }
+
+            List<string> templates = new List<string>();
+            foreach (string template in Directory.GetFiles(language, "*.odt", SearchOption.TopDirectoryOnly))
+            {
+                templates.Add(Path.GetFileName(template));
+            }
+            if (templates.Count > 0)
+            {
+                fichier_lettres.Add(languageName, templates);
+            }
+        }
+        if (fichier_lettres.Count == 0)
+        {
+            throw new FileNotFoundException("Aucune lettre ODT n'est disponible dans le dossier configure.");
+        }
         string normalizedUrl = pageUri.AbsoluteUri;
         string title = GetSafeName(request.Title);
         string folderName = null;
-        string folderPath = null;
         string jobBoardName = null;
         string companyName = null;
         string localisation = null;
         string jobTitle = null;
-        string metadataPath = null;
-        CandidatureMetadata metadata = null;
-        using (Mutex mutex = new Mutex(false, @"Local\GestionCandidatures.UrlIndex"))
-        {
+        string selectedLanguage = null;
+        string selectedCoverLetter = null;
+        string folderPath = null;
+        int missingPlaceholdersCount = 0;
+        using (Mutex mutex = new Mutex(false, @"Local\GestionCandidatures.UrlIndex")) {
             bool ownsMutex = false;
-            try
-            {
-                try
-                {
-                    ownsMutex = mutex.WaitOne();
-                }
-                catch (AbandonedMutexException)
-                {
-                    ownsMutex = true;
-                }
-
+            try {
+                try { ownsMutex = mutex.WaitOne(); }
+                catch (AbandonedMutexException) {
+                    ownsMutex = true; }
                 List<ApplicationRecord> knownApplications = ReadKnownApplications(config.ApplicationsDirectory);
                 ApplicationRecord existingApplication = FindExistingCandidature(knownApplications, normalizedUrl);
-                if (existingApplication != null)
-                {
-                    return new NativeResponse
-                    {
-                        Ok = true,
-                        Duplicate = true,
-                        FolderName = existingApplication.FolderName
-                    };
-                }
+                if (existingApplication != null) {
+                    return new NativeResponse { Ok = true, Duplicate = true, FolderName = existingApplication.FolderName }; }
                 DateTime downloadedAt = DateTime.Now;
                 string timestamp = downloadedAt.ToString("yyyy-MM-dd_HH-mm-ss");
                 string baseFolderName = timestamp + " - " + title;
@@ -290,6 +315,7 @@ public static class NativeHost
                     knownCompanies,
                     GetSuggestedCompany(request.Html, knownCompanies),
                     ExtractJobTitle(request.Html),
+                    fichier_lettres,
                     baseFolderName))
                 {
                     if (form.ShowDialog() != DialogResult.OK)
@@ -301,6 +327,8 @@ public static class NativeHost
                     localisation = form.Localisation;
                     jobTitle = form.JobTitle;
                     baseFolderName = form.FolderName;
+                    selectedLanguage = form.SelectedLanguage;
+                    selectedCoverLetter = form.SelectedCoverLetter;
                 }
 
                 folderName = baseFolderName;
@@ -331,10 +359,25 @@ public static class NativeHost
                 {
                     Directory.CreateDirectory(folderPath);
                     string pagePath = Path.Combine(folderPath, title + ".html");
-                    string letterPath = Path.Combine(folderPath, Path.GetFileName(config.LetterTemplate));
+                    if (String.IsNullOrWhiteSpace(selectedLanguage) ||
+                        String.IsNullOrWhiteSpace(selectedCoverLetter))
+                    {
+                        throw new InvalidDataException("Selectionnez une langue et un modele de lettre.");
+                    }
+                    string sourceLetterPath = Path.Combine(
+                        config.LetterTemplatesDirectory,
+                        selectedLanguage,
+                        selectedCoverLetter);
+                    if (!File.Exists(sourceLetterPath))
+                    {
+                        throw new FileNotFoundException("Le modele de lettre selectionne est introuvable.");
+                    }
+                    string letterPath = Path.Combine(
+                        folderPath,
+                        Path.GetFileName(selectedCoverLetter));
                     File.WriteAllText(pagePath, request.Html, new UTF8Encoding(false));
-                    File.Copy(config.LetterTemplate, letterPath);
-                    ReplaceLetterPlaceholders(
+                    File.Copy(sourceLetterPath, letterPath);
+                    missingPlaceholdersCount = ReplaceLetterPlaceholders(
                         letterPath,
                         config,
                         companyName,
@@ -346,17 +389,6 @@ public static class NativeHost
                     {
                         File.SetAttributes(letterPath, attributes & ~FileAttributes.ReadOnly);
                     }
-
-                    metadata = new CandidatureMetadata
-                    {
-                        Url = normalizedUrl,
-                        SiteEmploi = jobBoardName,
-                        Entreprise = companyName,
-                        Lieu = localisation,
-                        IntitulePoste = jobTitle
-                    };
-                    metadataPath = Path.Combine(folderPath, "candidature.json");
-
                     AppendCentralCsv(
                         config.ApplicationsDirectory,
                         knownApplications,
@@ -368,7 +400,8 @@ public static class NativeHost
                             SiteEmploi = jobBoardName,
                             Entreprise = companyName,
                             Lieu = localisation,
-                            IntitulePoste = jobTitle
+                            IntitulePoste = jobTitle,
+                            LangueDocuments = selectedLanguage
                         });
                 }
                 catch (Exception saveException)
@@ -401,6 +434,16 @@ public static class NativeHost
 
         try
         {
+            CandidatureMetadata metadata = new CandidatureMetadata
+            {
+                Url = normalizedUrl,
+                SiteEmploi = jobBoardName,
+                Entreprise = companyName,
+                Lieu = localisation,
+                IntitulePoste = jobTitle,
+                LangueDocuments = selectedLanguage
+            };
+            string metadataPath = Path.Combine(folderPath, "candidature.json");
             WriteJson(metadataPath, metadata);
         }
         catch (Exception exception)
@@ -416,7 +459,7 @@ public static class NativeHost
         {
             Ok = true,
             FolderName = folderName,
-            JobBoardName = jobBoardName
+            MissingPlaceholdersCount = missingPlaceholdersCount
         };
     }
 
@@ -433,9 +476,20 @@ public static class NativeHost
             }
 
             List<string[]> rows = ParseCsv(content);
-            if (rows.Count == 0 || string.Join(";", rows[0]) != CsvHeader)
+            List<FieldInfo> csvFields = GetCsvFields();
+            if (rows.Count == 0 || rows[0].Length > csvFields.Count)
             {
                 throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
+            }
+            for (int column = 0; column < rows[0].Length; column++)
+            {
+                if (!String.Equals(
+                    rows[0][column],
+                    GetCsvColumnName(csvFields[column]),
+                    StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException("L'en-tete du fichier candidatures.csv est invalide.");
+                }
             }
 
             for (int index = 1; index < rows.Count; index++)
@@ -445,19 +499,13 @@ public static class NativeHost
                     throw new InvalidDataException(
                         "La ligne " + (index + 1) + " du fichier candidatures.csv est invalide.");
                 }
-                else
+                ApplicationRecord application = new ApplicationRecord();
+                for (int column = 0; column < rows[index].Length; column++)
                 {
-                    applications.Add(new ApplicationRecord
-                    {
-                        FolderName = rows[index][0],
-                        DateDownloaded = rows[index][1],
-                        Url = rows[index][2],
-                        SiteEmploi = rows[index][3],
-                        Entreprise = rows[index][4],
-                        Lieu = rows[index][5],
-                        IntitulePoste = rows[index][6]
-                    });
+                    FieldInfo field = csvFields[column];
+                    field.SetValue(application, ParseCsvValue(rows[index][column], field.FieldType));
                 }
+                applications.Add(application);
             }
         }
 
@@ -498,9 +546,9 @@ public static class NativeHost
     {
         string requestedHost = NormalizeHost(requestedUri.Host);
         List<string> matchingJobBoards = new List<string>();
+        Uri storedUri;
         foreach (ApplicationRecord application in applications)
         {
-            Uri storedUri;
             if (!String.IsNullOrWhiteSpace(application.SiteEmploi) &&
                 Uri.TryCreate(application.Url, UriKind.Absolute, out storedUri) &&
                 String.Equals(requestedHost, NormalizeHost(storedUri.Host), StringComparison.OrdinalIgnoreCase) &&
@@ -565,7 +613,9 @@ public static class NativeHost
 
     private static string CompanyNameRegex(string companyName)
     {
-        string[] words = companyName.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        string[] words = companyName.Trim().Split(
+            new char[] { ' ' },
+            StringSplitOptions.RemoveEmptyEntries);
         for (int index = 0; index < words.Length; index++)
         {
             words[index] = Regex.Escape(words[index])
@@ -582,32 +632,78 @@ public static class NativeHost
         ApplicationRecord newRecord)
     {
         string csvPath = Path.Combine(applicationsDirectory, "candidatures.csv");
-        string content = CsvHeader + Environment.NewLine;
+        List<FieldInfo> csvFields = GetCsvFields();
+        StringBuilder content = new StringBuilder();
+        string[] header = new string[csvFields.Count];
+        for (int index = 0; index < csvFields.Count; index++)
+        {
+            header[index] = GetCsvColumnName(csvFields[index]);
+        }
+        AppendCsvLine(content, header);
+        AppendCsvLine(content, GetCsvValues(newRecord, csvFields));
         foreach (ApplicationRecord application in existingApplications)
         {
-            content = AddCsvLine(content, new string[]
-            {
-                application.FolderName ?? "",
-                application.DateDownloaded ?? "",
-                application.Url,
-                application.SiteEmploi ?? "",
-                application.Entreprise ?? "",
-                application.Lieu ?? "",
-                application.IntitulePoste ?? ""
-            });
+            AppendCsvLine(content, GetCsvValues(application, csvFields));
         }
+        WriteTextAtomically(csvPath, content.ToString());
+    }
 
-        content = AddCsvLine(content, new string[]
+    private static List<FieldInfo> GetCsvFields()
+    {
+        List<FieldInfo> fields = new List<FieldInfo>(
+            typeof(ApplicationRecord).GetFields(BindingFlags.Instance | BindingFlags.Public));
+        fields.Sort(delegate(FieldInfo left, FieldInfo right)
         {
-            newRecord.FolderName,
-            newRecord.DateDownloaded,
-            newRecord.Url,
-            newRecord.SiteEmploi,
-            newRecord.Entreprise,
-            newRecord.Lieu,
-            newRecord.IntitulePoste
+            DataMemberAttribute leftColumn = GetCsvColumn(left);
+            DataMemberAttribute rightColumn = GetCsvColumn(right);
+            if (leftColumn == null)
+            {
+                return rightColumn == null ? left.MetadataToken.CompareTo(right.MetadataToken) : 1;
+            }
+            if (rightColumn == null)
+            {
+                return -1;
+            }
+            return leftColumn.Order.CompareTo(rightColumn.Order);
         });
-        WriteTextAtomically(csvPath, content);
+        return fields;
+    }
+
+    private static DataMemberAttribute GetCsvColumn(FieldInfo field)
+    {
+        return (DataMemberAttribute)Attribute.GetCustomAttribute(
+            field,
+            typeof(DataMemberAttribute));
+    }
+
+    private static string GetCsvColumnName(FieldInfo field)
+    {
+        DataMemberAttribute column = GetCsvColumn(field);
+        return column == null || String.IsNullOrEmpty(column.Name) ? field.Name : column.Name;
+    }
+
+    private static string[] GetCsvValues(ApplicationRecord record, List<FieldInfo> fields)
+    {
+        string[] values = new string[fields.Count];
+        for (int index = 0; index < fields.Count; index++)
+        {
+            values[index] = Convert.ToString(fields[index].GetValue(record), CultureInfo.InvariantCulture);
+        }
+        return values;
+    }
+
+    private static object ParseCsvValue(string value, Type fieldType)
+    {
+        if (fieldType == typeof(string))
+        {
+            return value;
+        }
+        Type nullableType = Nullable.GetUnderlyingType(fieldType);
+        if (value.Length == 0 && (!fieldType.IsValueType || nullableType != null))
+        {
+            return null;
+        }
+        return Convert.ChangeType(value, nullableType ?? fieldType, CultureInfo.InvariantCulture);
     }
 
     private static string ExtractJobTitle(string html)
@@ -764,21 +860,19 @@ public static class NativeHost
         return decoded;
     }
 
-    private static string AddCsvLine(string content, string[] fields)
+    private static void AppendCsvLine(StringBuilder content, string[] fields)
     {
-        if (content.Length > 0 && !content.EndsWith("\n", StringComparison.Ordinal))
-        {
-            content += Environment.NewLine;
-        }
         for (int index = 0; index < fields.Length; index++)
         {
             if (index > 0)
             {
-                content += ";";
+                content.Append(';');
             }
-            content += "\"" + (fields[index] ?? "").Replace("\"", "\"\"") + "\"";
+            content.Append('"');
+            content.Append((fields[index] ?? "").Replace("\"", "\"\""));
+            content.Append('"');
         }
-        return content + Environment.NewLine;
+        content.AppendLine();
     }
 
     private static List<string[]> ParseCsv(string content)
@@ -889,35 +983,60 @@ public static class NativeHost
     }
     public sealed class SelectionForm : Form
     {
+
         private readonly ComboBox jobBoardComboBox;
         private readonly ComboBox companyComboBox;
         private readonly ComboBox localisationComboBox;
         private readonly TextBox jobTitleTextBox;
         private readonly TextBox folderNameTextBox;
-
+        private readonly ListBox languageListBox;
+        private readonly ListBox coverLetterListBox;
+        private readonly ToolTip toolTip = new ToolTip();
         public string JobBoardName
         {
             get { return jobBoardComboBox.Text.Trim(); }
         }
-
         public string CompanyValue
         {
             get { return companyComboBox.Text.Trim(); }
         }
-
         public string Localisation
         {
             get { return localisationComboBox.Text.Trim(); }
         }
-
         public string JobTitle
         {
             get { return jobTitleTextBox.Text.Trim(); }
         }
-
+        public string SelectedLanguage
+        {
+            get { return languageListBox.SelectedItem as string; }
+        }
+        public string SelectedCoverLetter
+        {
+            get { return coverLetterListBox.SelectedItem as string; }
+        }
         public string FolderName
         {
             get { return folderNameTextBox.Text.Trim(); }
+        }
+
+        private T WithToolTip<T>(T control, string description) where T : Control
+        {
+            if (!string.IsNullOrEmpty(description))
+            {
+                toolTip.SetToolTip(control, description);
+            }
+            return control;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                toolTip.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         public SelectionForm(
@@ -927,148 +1046,142 @@ public static class NativeHost
             List<string> knownCompanies,
             string suggestedCompany,
             string suggestedJobTitle,
+            Dictionary<string, List<string>> lettersByLanguage,
             string defaultFolderName)
         {
             Text = "Enregistrer une candidature";
-            ClientSize = new Size(460, 380);
+            ClientSize = new Size(460, 520);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterScreen;
 
-            Label pageLabel = new Label
-            {
-                AutoSize = false,
-                Location = new Point(12, 12),
-                Size = new Size(436, 20),
-                Text = "Site d'emploi (adresse : " + pageUri.Host + ")"
-            };
-            Controls.Add(pageLabel);
+            toolTip.AutoPopDelay = 10000;
+            toolTip.InitialDelay = 500;
+            toolTip.ReshowDelay = 100;
+            toolTip.ShowAlways = true;
 
-            Label jobBoardLabel = new Label
+            FlowLayoutPanel fieldsPanel = new FlowLayoutPanel
             {
-                AutoSize = true,
-                Location = new Point(12, 38),
-                Text = "Site d'emploi"
+                AutoScroll = true,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                Padding = new Padding(12),
+                WrapContents = false
             };
-            Controls.Add(jobBoardLabel);
+            Controls.Add(fieldsPanel);
 
-            jobBoardComboBox = new ComboBox
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(430, 0), 
+                Text = "Site d'emploi (adresse : " + pageUri.Host + ")" });
+
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Site d'emploi" });
+
+            jobBoardComboBox = WithToolTip(new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Location = new Point(12, 58),
-                Size = new Size(436, 23),
+                Size = new Size(430, 23),
                 AutoCompleteMode = AutoCompleteMode.SuggestAppend,
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Text = suggestedJobBoard
-            };
+            }, "Saisissez ou selectionnez le site sur lequel l'offre a ete publiee.");
             foreach (string jobBoard in knownJobBoards)
             {
                 jobBoardComboBox.Items.Add(jobBoard);
             }
-            Controls.Add(jobBoardComboBox);
+            fieldsPanel.Controls.Add(jobBoardComboBox);
 
-            Label companyLabel = new Label
-            {
-                AutoSize = true,
-                Location = new Point(12, 91),
-                Text = "Entreprise"
-            };
-            Controls.Add(companyLabel);
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Entreprise" });
 
-            companyComboBox = new ComboBox
+            companyComboBox = WithToolTip(new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Location = new Point(12, 111),
-                Size = new Size(436, 23),
+                Size = new Size(430, 23),
                 AutoCompleteMode = AutoCompleteMode.SuggestAppend,
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Text = suggestedCompany
-            };
-            foreach (string company in knownCompanies)
-            {
-                companyComboBox.Items.Add(company);
-            }
-            Controls.Add(companyComboBox);
+            }, "Saisissez ou selectionnez le nom de l'entreprise.");
+            companyComboBox.Items.AddRange(knownCompanies.ToArray());
+            fieldsPanel.Controls.Add(companyComboBox);
 
-            Label localisationLabel = new Label
-            {
-                AutoSize = true,
-                Location = new Point(12, 144),
-                Text = "Lieu du poste (ou de référence)"
-            };
-            Controls.Add(localisationLabel);
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Lieu du poste" });
 
-            localisationComboBox = new ComboBox
+            localisationComboBox = WithToolTip(new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
-                Location = new Point(12, 164),
-                Size = new Size(436, 23),
+                Size = new Size(430, 23),
                 AutoCompleteMode = AutoCompleteMode.SuggestAppend,
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Text = ""
-            };
+            }, "Indiquez le lieu du poste ou le lieu de reference de l'offre.");
             // foreach (string localisation in new List<string>[])
             // {
             //     localisationComboBox.Items.Add(localisation);
             // }
-            Controls.Add(localisationComboBox);
+            fieldsPanel.Controls.Add(localisationComboBox);
 
-            Label jobTitleLabel = new Label
-            {
-                AutoSize = true,
-                Location = new Point(12, 199),
-                Text = "Intitulé du poste"
-            };
-            Controls.Add(jobTitleLabel);
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Intitulé du poste" });
 
-            jobTitleTextBox = new TextBox
+            jobTitleTextBox = WithToolTip(new TextBox
             {
-                Location = new Point(12, 219),
-                Size = new Size(436, 23),
+                Size = new Size(430, 23),
                 MaxLength = 300,
                 Text = suggestedJobTitle ?? ""
-            };
-            Controls.Add(jobTitleTextBox);
+            }, "L'intitule est extrait de la page ; vous pouvez le corriger.");
+            fieldsPanel.Controls.Add(jobTitleTextBox);
 
-            Label helpLabel = new Label
-            {
-                AutoSize = true,
-                Location = new Point(12, 252),
-                Text = "L'intitulé est extrait de la page ; vous pouvez le corriger."
-            };
-            Controls.Add(helpLabel);
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(430, 0), 
+                Text = "L'intitulé est extrait de la page ; vous pouvez le corriger." });
 
-            Label folderNameLabel = new Label
-            {
-                AutoSize = true,
-                Location = new Point(12, 272),
-                Text = "Nom du dossier"
-            };
-            Controls.Add(folderNameLabel);
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Langue de la lettre" });
 
-            folderNameTextBox = new TextBox
+            languageListBox = new ListBox { Size = new Size(430, 42), SelectionMode = SelectionMode.One};
+            foreach (string language in lettersByLanguage.Keys)
             {
-                Location = new Point(12, 292),
-                Size = new Size(436, 23),
+                languageListBox.Items.Add(language);
+            }
+            languageListBox.SelectedIndexChanged += delegate
+            {
+                coverLetterListBox.Items.Clear();
+                coverLetterListBox.Items.AddRange(lettersByLanguage[SelectedLanguage].ToArray());
+                if (coverLetterListBox.Items.Count > 0)
+                {
+                    coverLetterListBox.SelectedIndex = 0;
+                }
+            };
+            fieldsPanel.Controls.Add(languageListBox);
+
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Modèle de lettre" });
+
+            coverLetterListBox = new ListBox { Size = new Size(430, 42), SelectionMode = SelectionMode.One };
+            fieldsPanel.Controls.Add(coverLetterListBox);
+            languageListBox.SelectedIndex = 0;
+
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Nom du dossier" });
+
+            folderNameTextBox = WithToolTip(new TextBox
+            {
+                Size = new Size(430, 23),
                 MaxLength = 255,
                 Text = defaultFolderName ?? ""
-            };
-            Controls.Add(folderNameTextBox);
+            }, "Nom du dossier dans lequel la candidature sera enregistree.");
+            fieldsPanel.Controls.Add(folderNameTextBox);
 
             Button saveButton = new Button
-            {
-                Text = "Enregistrer",
-                Location = new Point(258, 335),
-                Size = new Size(92, 27)
-            };
+            { Text = "Enregistrer", Size = new Size(92, 27) };
             saveButton.Click += delegate
             {
-                string jobBoard = jobBoardComboBox.Text.Trim();
-                string company = companyComboBox.Text.Trim();
-                string jobTitle = jobTitleTextBox.Text.Trim();
-                string folderName = folderNameTextBox.Text.Trim();
+                string jobBoard = JobBoardName;
+                string company = CompanyValue;
+                string jobTitle = JobTitle;
+                string folderName = FolderName;
                 string folderNameError = GetFolderNameValidationError(folderName);
                 if (jobBoard.Length == 0)
                 {
@@ -1139,16 +1252,23 @@ public static class NativeHost
                 DialogResult = DialogResult.OK;
                 Close();
             };
-            Controls.Add(saveButton);
 
             Button cancelButton = new Button
             {
                 Text = "Annuler",
-                Location = new Point(356, 335),
                 Size = new Size(92, 27),
                 DialogResult = DialogResult.Cancel
             };
-            Controls.Add(cancelButton);
+
+            FlowLayoutPanel buttonsPanel = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.RightToLeft,
+                Size = new Size(430, 40),
+                WrapContents = false
+            };
+            buttonsPanel.Controls.Add(cancelButton);
+            buttonsPanel.Controls.Add(saveButton);
+            fieldsPanel.Controls.Add(buttonsPanel);
 
             AcceptButton = saveButton;
             CancelButton = cancelButton;
@@ -1158,7 +1278,7 @@ public static class NativeHost
     private static ApplicationRecord FindExistingCandidature(
         List<ApplicationRecord> applications,
         string requestedUrl)
-    {
+        {
         Uri requestedUri;
         if (!Uri.TryCreate(requestedUrl, UriKind.Absolute, out requestedUri))
         {
@@ -1176,7 +1296,7 @@ public static class NativeHost
                     UriComponents.AbsoluteUri,
                     UriFormat.UriEscaped,
                     StringComparison.Ordinal) == 0)
-            {
+                    {
                 return application;
             }
         }
@@ -1189,7 +1309,7 @@ public static class NativeHost
         string fullPath = Path.GetFullPath(path);
         if (!fullPath.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) &&
             !fullPath.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal))
-        {
+{
             fullPath += Path.DirectorySeparatorChar;
         }
         return fullPath;
@@ -1208,7 +1328,7 @@ public static class NativeHost
         if (folderName == "." || folderName == ".." ||
             folderName[folderName.Length - 1] == '.' ||
             folderName[folderName.Length - 1] == ' ')
-        {
+            {
             return "Le nom du dossier ne peut pas se terminer par un point ou un espace.";
         }
         foreach (char invalidCharacter in Path.GetInvalidFileNameChars())
@@ -1220,14 +1340,14 @@ public static class NativeHost
         }
         if (folderName.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
             folderName.IndexOf(Path.AltDirectorySeparatorChar) >= 0)
-        {
+            {
             return "Le nom doit désigner un dossier directement dans le dossier des candidatures.";
         }
         if (Regex.IsMatch(
             folderName,
             @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$",
             RegexOptions.IgnoreCase))
-        {
+            {
             return "Ce nom est réservé par Windows.";
         }
         return null;
@@ -1239,13 +1359,13 @@ public static class NativeHost
         File.WriteAllBytes(path, payload);
     }
 
-    private static void ReplaceLetterPlaceholders(
+    private static int ReplaceLetterPlaceholders(
         string letterPath,
         NativeConfig config,
         string companyName,
         string localisation,
         string jobTitle)
-    {
+        {
         if (config == null ||
             String.IsNullOrWhiteSpace(config.LibreOfficePython) ||
             !File.Exists(config.LibreOfficePython) ||
@@ -1253,7 +1373,7 @@ public static class NativeHost
             !File.Exists(config.LibreOfficeExecutable) ||
             String.IsNullOrWhiteSpace(config.PlaceholderScript) ||
             !File.Exists(config.PlaceholderScript))
-        {
+{
             throw new FileNotFoundException(
                 "LibreOffice et son script UNO sont requis pour personnaliser la lettre. " +
                 "Relancez l'installateur pour les configurer.");
@@ -1263,12 +1383,12 @@ public static class NativeHost
         {
             FileName = config.LibreOfficePython,
             Arguments =
-                QuoteCommandLineArgument(config.PlaceholderScript) + " " +
-                QuoteCommandLineArgument(config.LibreOfficeExecutable) + " " +
-                QuoteCommandLineArgument(letterPath) + " " +
-                QuoteCommandLineArgument(companyName ?? "") + " " +
-                QuoteCommandLineArgument(localisation ?? "") + " " +
-                QuoteCommandLineArgument(jobTitle ?? ""),
+                QuoteCommandLineArgument(config.PlaceholderScript) +
+                " --executable=" + QuoteCommandLineArgument(config.LibreOfficeExecutable) +
+                " --document=" + QuoteCommandLineArgument(letterPath) +
+                " --company=" + QuoteCommandLineArgument(companyName ?? "") +
+                " --location=" + QuoteCommandLineArgument(localisation ?? "") +
+                " --title=" + QuoteCommandLineArgument(jobTitle ?? ""),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -1326,6 +1446,18 @@ public static class NativeHost
                     "LibreOffice n'a pas pu personnaliser la lettre." +
                     (details.Length > 0 ? " " + details : ""));
             }
+
+            int missingCount;
+            if (!Int32.TryParse(
+                output.ToString().Trim(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out missingCount))
+            {
+                throw new InvalidDataException(
+                    "Le script UNO n'a pas renvoye un nombre de champs placeholder absents valide.");
+            }
+            return missingCount;
         }
     }
 
