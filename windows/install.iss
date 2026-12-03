@@ -10,11 +10,6 @@
   #error "La precompilation du compagnon C# a echoue. Consultez la sortie PowerShell."
 #endif
 
-#define CultureGenerator AddBackslash(SourcePath) + "generate-template-cultures.ps1"
-#if Exec("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File " + AddQuotes(CultureGenerator) + " -TemplateDirectory " + AddQuotes(AddBackslash(SourcePath) + "Lettres_de_motivations-generiques") + " -OutputDirectory " + AddQuotes(BuildDirectory) + " -MonolingualCulture fr-FR", SourcePath, 1, SW_HIDE) != 0
-  #error "La generation des cultures de lettres a echoue."
-#endif
-
 #define LanguageSearchMask AddBackslash(SourcePath) + "Lettres_de_motivations-generiques\*"
 
 #define FilesSearchHandle
@@ -70,7 +65,7 @@ Source: "replace-letter-placeholders.py"; DestDir: "{app}"; DestName: "replace-l
 #endif
 ;Source: "Lettres_de_motivations-generiques\fr-FR\lettre_de_motivation-generique.odt"; DestDir: "{app}\LettresGeneriques\fr-FR"; Flags: ignoreversion; Components: lang\fr_FR
 Source: "Lettres_de_motivations-generiques\README.txt"; DestDir: "{app}\LettresGeneriques"; Flags: ignoreversion
-Source: "..\extension\f1e1c124ab9f48d49961-1.0.0.xpi"; DestDir: "{app}"; DestName: "GestionCandidatures.xpi"; Flags: ignoreversion
+Source: "..\extension\f1e1c124ab9f48d49961-latest.xpi"; DestDir: "{app}"; DestName: "GestionCandidatures.xpi"; Flags: ignoreversion
 
 [Icons]
 ;Name: "{autoprograms}\Gestion des candidatures\Informations personnelles"; Filename: "{app}\GestionCandidaturesUserInfo.exe"

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Mes candidatures",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": " Enregistre une page web et crée un dossier de candidature en lien.",
   "permissions": [
     "activeTab",
