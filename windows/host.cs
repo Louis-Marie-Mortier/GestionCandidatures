@@ -28,29 +28,6 @@ public sealed class NativeRequest
 }
 
 [DataContract]
-public sealed class NativeConfig
-{
-    [DataMember(Name = "applicationsDirectory")]
-    public string ApplicationsDirectory;
-
-    [DataMember(Name = "letterTemplatesDirectory")]
-    public string LetterTemplatesDirectory;
-
-    [DataMember(Name = "availableLetterLanguages")]
-    public List<string> AvailableLetterLanguages;
-
-    [DataMember(Name = "libreOfficePython")]
-    public string LibreOfficePython;
-
-    [DataMember(Name = "libreOfficeExecutable")]
-    public string LibreOfficeExecutable;
-
-    [DataMember(Name = "placeholderScript")]
-    public string PlaceholderScript;
-
-}
-
-[DataContract]
 public sealed class NativeResponse
 {
     [DataMember(Name = "ok")]
@@ -244,12 +221,6 @@ public static class NativeHost
             throw new InvalidDataException("Le dossier des candidatures n'est pas configure.");
         }
 
-        if (String.IsNullOrWhiteSpace(config.LetterTemplatesDirectory) ||
-            !Directory.Exists(config.LetterTemplatesDirectory))
-        {
-            throw new DirectoryNotFoundException("Le dossier des lettres configure est introuvable.");
-        }
-
         Uri pageUri;
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out pageUri) ||
             (pageUri.Scheme != Uri.UriSchemeHttp && pageUri.Scheme != Uri.UriSchemeHttps))
@@ -257,17 +228,17 @@ public static class NativeHost
             throw new InvalidDataException("Firefox n'a pas fourni une URL HTTP ou HTTPS valide.");
         }
 
+        if (String.IsNullOrWhiteSpace(config.LetterTemplatesDirectory) ||
+            !Directory.Exists(config.LetterTemplatesDirectory))
+        {
+            throw new DirectoryNotFoundException("Le dossier des lettres configure est introuvable.");
+        }
+
         Dictionary<string, List<string>> fichier_lettres =
             new Dictionary<string, List<string>>();
         foreach (string language in Directory.GetDirectories(config.LetterTemplatesDirectory))
         {
             string languageName = Path.GetFileName(language);
-            if (config.AvailableLetterLanguages != null &&
-                !ContainsIgnoreCase(config.AvailableLetterLanguages, languageName))
-            {
-                continue;
-            }
-
             List<string> templates = new List<string>();
             foreach (string template in Directory.GetFiles(language, "*.odt", SearchOption.TopDirectoryOnly))
             {
@@ -1010,7 +981,7 @@ public static class NativeHost
         }
         public string SelectedLanguage
         {
-            get { return languageListBox.SelectedItem as string; }
+            get { return languageListBox.SelectedValue as string; }
         }
         public string SelectedCoverLetter
         {
@@ -1137,34 +1108,59 @@ public static class NativeHost
             fieldsPanel.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(430, 0), 
                 Text = "L'intitulé est extrait de la page ; vous pouvez le corriger." });
 
-            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
-                Text = "Langue de la lettre" });
-
-            languageListBox = new ListBox { Size = new Size(430, 42), SelectionMode = SelectionMode.One};
+            List<CultureInfo> languageRegions = new List<CultureInfo>();
             foreach (string language in lettersByLanguage.Keys)
             {
-                languageListBox.Items.Add(language);
+                languageRegions.Add(new CultureInfo(language));
             }
+
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Langue de la lettre",
+                Visible = languageRegions.Count > 1});
+            languageListBox = new ListBox
+            {
+                Size = new Size(430, 42),
+                SelectionMode = SelectionMode.One,
+                DataSource = languageRegions,
+                DisplayMember = "DisplayName",
+                ValueMember = "Name",
+                Visible = languageRegions.Count > 1
+            };
+            fieldsPanel.Controls.Add(languageListBox);
+
+            Label coverLetterLabel = new Label { AutoSize = true, 
+                Text = "Modèle de lettre" };
+            fieldsPanel.Controls.Add(coverLetterLabel);
+
+            coverLetterListBox = new ListBox { Size = new Size(430, 42), SelectionMode = SelectionMode.One };
+            fieldsPanel.Controls.Add(coverLetterListBox);
+
+            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
+                Text = "Nom du dossier" });
             languageListBox.SelectedIndexChanged += delegate
             {
                 coverLetterListBox.Items.Clear();
-                coverLetterListBox.Items.AddRange(lettersByLanguage[SelectedLanguage].ToArray());
+                string selectedLanguage = SelectedLanguage;
+                if (String.IsNullOrEmpty(selectedLanguage) ||
+                    !lettersByLanguage.ContainsKey(selectedLanguage))
+                {
+                    coverLetterLabel.Visible = false;
+                    coverLetterListBox.Visible = false;
+                    return;
+                }
+                coverLetterListBox.Items.AddRange(lettersByLanguage[selectedLanguage].ToArray());
                 if (coverLetterListBox.Items.Count > 0)
                 {
                     coverLetterListBox.SelectedIndex = 0;
                 }
+                coverLetterLabel.Visible = coverLetterListBox.Items.Count > 1;
+                coverLetterListBox.Visible = coverLetterListBox.Items.Count > 1;
             };
-            fieldsPanel.Controls.Add(languageListBox);
-
-            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
-                Text = "Modèle de lettre" });
-
-            coverLetterListBox = new ListBox { Size = new Size(430, 42), SelectionMode = SelectionMode.One };
-            fieldsPanel.Controls.Add(coverLetterListBox);
-            languageListBox.SelectedIndex = 0;
-
-            fieldsPanel.Controls.Add(new Label { AutoSize = true, 
-                Text = "Nom du dossier" });
+            if (languageListBox.Items.Count > 0)
+            {
+                languageListBox.SelectedIndex = -1;
+                languageListBox.SelectedIndex = 0;
+            }
 
             folderNameTextBox = WithToolTip(new TextBox
             {
@@ -1178,74 +1174,52 @@ public static class NativeHost
             { Text = "Enregistrer", Size = new Size(92, 27) };
             saveButton.Click += delegate
             {
-                string jobBoard = JobBoardName;
-                string company = CompanyValue;
-                string jobTitle = JobTitle;
-                string folderName = FolderName;
-                string folderNameError = GetFolderNameValidationError(folderName);
-                if (jobBoard.Length == 0)
+                string folderNameError = GetFolderNameValidationError(FolderName);
+                if (JobBoardName.Length == 0)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         "Saisissez ou selectionnez un jobBoard d'emploi.",
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     jobBoardComboBox.Focus();
                     return;
                 }
-                if (company.Length == 0)
+                if (CompanyValue.Length == 0)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         "Saisissez ou selectionnez une entreprise.",
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     companyComboBox.Focus();
                     return;
                 }
-                if (jobTitle.Length == 0)
+                if (JobTitle.Length == 0)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         "Saisissez l'intitule du poste.",
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     jobTitleTextBox.Focus();
                     return;
                 }
-                if (jobBoard.Length > 200)
+                if (JobBoardName.Length > 200)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         "Le nom du jobBoard ne peut pas depasser 200 caracteres.",
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     jobBoardComboBox.Focus();
                     return;
                 }
-                if (company.Length > 200)
+                if (CompanyValue.Length > 200)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         "Le nom de l'entreprise ne peut pas depasser 200 caracteres.",
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     companyComboBox.Focus();
                     return;
                 }
                 if (folderNameError != null)
                 {
-                    MessageBox.Show(
-                        this,
+                    MessageBox.Show(this,
                         folderNameError,
-                        Text,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                        Text,MessageBoxButtons.OK,  MessageBoxIcon.Warning);
                     folderNameTextBox.Focus();
                     return;
                 }

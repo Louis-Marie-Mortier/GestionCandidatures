@@ -10,6 +10,30 @@ import time
 import uno
 
 
+PLACEHOLDER_ALIASES = {
+    "last_name": ("Last name", "Nom"), 
+    "first_name": ("First name", "Prénom"), 
+    "address": ("Street address", "Adresse"), 
+    "postal_code": ("Postcode", "Code postal"), 
+    "city": ("City", "Ville"), 
+    "country": ("Country", "Pays"), 
+    "phone_number": ("Phone number", "Numéro de téléphone"), 
+    "email_address": ("Email address", "Adresse électronique"), 
+    "company": ("Company name", "Nom de l'entreprise"), 
+    "location": ("Company location", "Ville de l'entreprise", "Lieu de l'entreprise"), 
+    "title": ("Job title", "Intitulé de l'offre"), 
+}
+
+OPTIONAL_PERSONAL_FIELDS = {
+    "address", 
+    "postal_code", 
+    "city", 
+    "country", 
+    "phone_number", 
+    "email_address",
+}
+
+
 def make_property(name, value):
     prop = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
     prop.Name = name
@@ -83,7 +107,13 @@ def connect_to_libreoffice(executable, profile):
     )
 
 
-def replace_placeholders(executable, document_path, replacements, check_only=False):
+def replace_placeholders(
+    executable,
+    document_path,
+    replacements,
+    check_only=False,
+    optional_placeholders=None,
+):
     if not os.path.isfile(document_path):
         raise FileNotFoundError("Document ODT introuvable: " + document_path)
 
@@ -113,21 +143,30 @@ def replace_placeholders(executable, document_path, replacements, check_only=Fal
 
         fields = document.getTextFields().createEnumeration()
         matching_fields = []
+        aliases = {
+            alias: placeholder
+            for placeholder, placeholder_aliases in PLACEHOLDER_ALIASES.items()
+            for alias in placeholder_aliases
+        }
         while fields.hasMoreElements():
             field = fields.nextElement()
             if not field.supportsService("com.sun.star.text.TextField.JumpEdit"):
                 continue
             placeholder = field.getPropertyValue("PlaceHolder").strip()
-            if placeholder in replacements:
-                matching_fields.append((placeholder, field.getAnchor()))
+            canonical_placeholder = aliases.get(placeholder, placeholder)
+            if canonical_placeholder in replacements:
+                matching_fields.append(
+                    (canonical_placeholder, replacements[canonical_placeholder], field.getAnchor())
+                )
 
         found = set()
-        for placeholder, anchor in matching_fields:
+        for placeholder, replacement, anchor in matching_fields:
             if not check_only:
-                anchor.setString(replacements[placeholder])
+                anchor.setString(replacement)
             found.add(placeholder)
 
-        missing = sorted(set(replacements) - found)
+        optional_placeholders = optional_placeholders or set()
+        missing = sorted(set(replacements) - found - optional_placeholders)
         if not check_only:
             document.store()
         return len(missing)
@@ -162,31 +201,21 @@ def replace_placeholders(executable, document_path, replacements, check_only=Fal
                             raise
                         time.sleep(0.25)
 
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True)
     parser.add_argument("--document", required=True)
-    parser.add_argument("--company")
-    parser.add_argument("--location")
-    parser.add_argument("--title")
-    parser.add_argument("--last-name")
-    parser.add_argument("--first-name")
+    for argument in PLACEHOLDER_ALIASES.keys():
+        parser.add_argument("--" + argument.replace("_", "-"))
     parser.add_argument("--result-file")
     parser.add_argument("--check-only", action="store_true")
     arguments = parser.parse_args()
 
-    replacements = {}
-    if arguments.company is not None:
-        replacements["Nom de l'entreprise"] = arguments.company
-    if arguments.location is not None:
-        replacements["Lieu de l'entreprise"] = arguments.location
-    if arguments.title is not None:
-        replacements["Intitulé de l'offre"] = arguments.title
-    if arguments.last_name is not None:
-        replacements["Nom"] = arguments.last_name
-    if arguments.first_name is not None:
-        replacements["Prénom"] = arguments.first_name
+    replacements = {
+        name: value
+        for name, value in vars(arguments).items()
+        if value is not None and name in PLACEHOLDER_ALIASES
+    }
     if not replacements:
         parser.error("Indiquez au moins un champ à pré-instancier.")
 
@@ -195,6 +224,7 @@ def main():
         arguments.document,
         replacements,
         arguments.check_only,
+        OPTIONAL_PERSONAL_FIELDS,
     )
     if arguments.result_file:
         with open(arguments.result_file, "w", encoding="ascii") as result_file:

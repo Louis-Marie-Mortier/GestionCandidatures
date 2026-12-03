@@ -1,14 +1,16 @@
-# Prérequis
+# Gerez vos candidatures en quelques clics
+
+## Prérequis
 
 Ce programme est conçu pour fonctionner dans un environnement "mozilla firefox - windows - libreoffice"
 
-# Gestion des candidatures depuis Firefox
+## Gestion des candidatures depuis Firefox
 
 Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier le site d'emploi proposé, de choisir une entreprise connue ou d'en saisir une nouvelle, et de corriger l'intitulé du poste détecté dans la page. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie et instancie le modèle de lettre, et met à jour le registre central.
 
-# installation
+## installation
 
-## Installation du compagnon Windows
+### Installation du compagnon Windows
 
 Pour construire l'installateur, compilez `windows\install.iss` avec Inno Setup (par exemple `ISCC.exe .\windows\install.iss`). Le préprocesseur Inno lance automatiquement `windows\precompilation.ps1` pour compiler le compagnon C# ; l'exécutable généré dans `windows\build` est ensuite intégré à l'installateur. Il n'est pas nécessaire de distribuer les sources C# ou PowerShell aux utilisateurs.
 
@@ -16,7 +18,11 @@ L'assistant permet de choisir les langues (détectées à partir des sous-dossie
 
 L'installation place le compagnon dans `%APPDATA%\GestionCandidatures`, copie le script UNO et enregistre le compagnon auprès de Firefox. À la fin, l'installateur ouvre le XPI pour permettre l'installation de l'extension. La personnalisation ODT nécessite LibreOffice installé avec son interpréteur Python UNO ; l'installateur vérifie sa présence dans les emplacements standard et dans `PATH`. La compilation et l'installation ne nécessitent ni SDK .NET, ni Node.js, ni droits administrateur.
 
-## Installation de l'extension
+Si la tâche de pré-instanciation est sélectionnée, l'installateur ouvre le formulaire d'informations personnelles et attend sa fermeture. Le bouton de pré-instanciation traite tous les modèles ODT génériques installés sous `{app}\LettresGeneriques`, sans modifier les originaux. Les copies personnalisées sont placées dans le sous-dossier de culture correspondant de `letterTemplatesDirectory`, nommées `nom-du-modele-Nom_Prenom.odt` ; un suffixe numérique est ajouté si le fichier existe déjà. Prénom et nom sont requis ; adresse, code postal, ville, téléphone et adresse électronique restent facultatifs.
+
+Le formulaire d'informations personnelles préremplit le prénom avec le nom de la session Windows, que l'utilisateur peut modifier. Il permet d'enregistrer aussi l'adresse, le code postal, la ville, le téléphone et l'adresse électronique ; ces champs sont facultatifs. Les cultures proposées viennent des sous-dossiers contenant des lettres ODT du dossier configuré. Une culture unique est sélectionnée automatiquement ; le choix n'est affiché que si plusieurs cultures sont disponibles, et `fr-FR` sert de repli si aucune n'est détectée. Le pays est déduit de la culture choisie, tandis que le téléphone est conservé exactement comme saisi.
+
+### Installation de l'extension
 
 Pour l'essayer sans la signer, ouvrez `about:debugging#/runtime/this-firefox` dans Firefox, choisissez **Charger un module complémentaire temporaire…**, puis sélectionnez `extension\manifest.json`. Ce chargement temporaire ne survit pas au redémarrage de Firefox.
 
@@ -37,7 +43,7 @@ Pour supprimer la candidature ajoutée le plus récemment, lancez `powershell -E
 
 Après une mise à jour du compagnon, reconstruisez et relancez l'installateur, puis fermez et rouvrez Firefox pour qu'il relise son manifeste Native Messaging.
 
-# Limites
+## Limites
 
 - Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
 - Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.

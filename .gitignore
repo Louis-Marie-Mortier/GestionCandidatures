@@ -1,5 +1,6 @@
-versions.txt
-versions.md
+versions.*
 *.zip
 *.xpi
 *.exe
+.vscode/
+/windows/build/
