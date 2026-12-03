@@ -4,11 +4,23 @@
 
 Ce programme est conçu pour fonctionner dans un environnement "mozilla firefox - windows - libreoffice"
 
-## Gestion des candidatures depuis Firefox
+## Installation normale
 
-Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier le site d'emploi proposé, de choisir une entreprise connue ou d'en saisir une nouvelle, et de corriger l'intitulé du poste détecté dans la page. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie et instancie le modèle de lettre, et met à jour le registre central.
+Il vous suffira de télécharger et lancer l'executable présent dans la dernière release
 
-## installation
+## Utilité du programme
+
+### Gestion des candidatures depuis Firefox
+
+Cette version ajoute **« Ajouter à mes candidatures »** au menu contextuel de Firefox. Après le clic, une fenêtre permet de confirmer ou de modifier les propriétés de l'offre d'emploi en question, comme le site d'emploi, l'entreprise, l'intitulé du poste, ... Le programme essaie d'en déterminer certaines par avance suivant ce qu'il lit sur la page, tout en laissant à l'utilisateur les modifier. Le compagnon Windows enregistre ensuite le HTML dans un nouveau sous-dossier daté, y copie et instancie un modèle de lettre instancié avec les propriétés de l'offre, et met à jour un registre central en csv.
+
+## Limites
+
+- Pour modifier les chemins configurés, relancez l'installateur et sélectionnez les nouveaux chemins. Les candidatures déjà enregistrées ne sont pas déplacées.
+- Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
+- Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.
+
+## Contribuer
 
 ### Installation du compagnon Windows
 
@@ -42,10 +54,3 @@ Chaque nouveau dossier contient également `candidature.json`, une copie de sauv
 Pour supprimer la candidature ajoutée le plus récemment, lancez `powershell -ExecutionPolicy Bypass -File .\windows\remove-latest-application.ps1` depuis le dossier du projet. Le script se base sur la date du CSV, affiche le dossier, le site, l'intitulé et l'URL avant de demander de taper exactement `SUPPRIMER`, puis retire le dossier et son entrée du registre. Pour tester ou utiliser un autre répertoire, vous pouvez fournir `-ApplicationsDirectory "C:\chemin\des\candidatures"`.
 
 Après une mise à jour du compagnon, reconstruisez et relancez l'installateur, puis fermez et rouvrez Firefox pour qu'il relise son manifeste Native Messaging.
-
-## Limites
-
-- Le fichier HTML contient le DOM rendu de la page au moment du clic. Ce n'est pas une archive hors ligne : les images, feuilles de style ou autres ressources distantes ne sont pas copiées.
-- Certaines pages internes de Firefox et certains documents protégés ne permettent pas l'extraction du HTML.
-- L'association automatique d'un site connu se fonde sur l'hôte exact de l'URL ; si plusieurs noms ont été utilisés pour le même hôte, le formulaire propose plutôt le nom d'hôte.
-- Pour modifier les chemins configurés, relancez l'installateur et sélectionnez les nouveaux chemins. Les candidatures déjà enregistrées ne sont pas déplacées.
