@@ -278,7 +278,7 @@ public static class NativeHost
                 string timestamp = downloadedAt.ToString("yyyy-MM-dd_HH-mm-ss");
                 string baseFolderName = timestamp + " - " + title;
                 List<string> knownJobBoards = GetKnownJobBoards(knownApplications);
-                List<string> knownCompanies = GetKnownCompanies(knownApplications);
+                Dictionary<string, List<string>> knownCompanies = GetKnownCompanies(knownApplications);
                 using (SelectionForm form = new SelectionForm(
                     pageUri,
                     knownJobBoards,
@@ -498,19 +498,38 @@ public static class NativeHost
         return jobBoards;
     }
 
-    private static List<string> GetKnownCompanies(List<ApplicationRecord> applications)
+    private static Dictionary<string, List<string>> GetKnownCompanies(List<ApplicationRecord> applications)
     {
-        List<string> companies = new List<string>();
+        Dictionary<string, List<string>> companies =
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (ApplicationRecord application in applications)
         {
             string company = (application.Entreprise ?? "").Trim();
-            if (company.Length > 0 && !ContainsIgnoreCase(companies, company))
+            if (company.Length > 0)
             {
-                companies.Add(company);
+                if (!companies.ContainsKey(company))
+                {
+                    companies[company] = new List<string>();
+                }
+                string localisation = (application.Lieu ?? "").Trim();
+                if (localisation.Length > 0 && !ContainsIgnoreCase(companies[company], localisation))
+                {
+                    companies[company].Add(localisation);
+                }
             }
         }
-        companies.Sort(StringComparer.CurrentCultureIgnoreCase);
+        foreach (var kvp in companies)
+        {
+            kvp.Value.Sort(StringComparer.CurrentCultureIgnoreCase);
+        }
         return companies;
+    }
+
+    private static List<string> GetKnownCompanyNames(Dictionary<string, List<string>> companies)
+    {
+        List<string> companyNames = new List<string>(companies.Keys);
+        companyNames.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return companyNames;
     }
 
     private static string GetSuggestedJobBoard(Uri requestedUri, List<ApplicationRecord> applications)
@@ -561,11 +580,13 @@ public static class NativeHost
         return false;
     }
 
-    private static string GetSuggestedCompany(string htmlContent, List<string> companies)
+    private static string GetSuggestedCompany(
+        string htmlContent,
+        Dictionary<string, List<string>> companies)
     {
         string suggestedCompany = null;
         int maxCount = 0;
-        foreach (string company in companies)
+        foreach (string company in GetKnownCompanyNames(companies))
         {
             if (company.Length > 0)
             {
@@ -954,7 +975,6 @@ public static class NativeHost
     }
     public sealed class SelectionForm : Form
     {
-
         private readonly ComboBox jobBoardComboBox;
         private readonly ComboBox companyComboBox;
         private readonly ComboBox localisationComboBox;
@@ -1014,7 +1034,7 @@ public static class NativeHost
             Uri pageUri,
             List<string> knownJobBoards,
             string suggestedJobBoard,
-            List<string> knownCompanies,
+            Dictionary<string, List<string>> localisationsByCompany,
             string suggestedCompany,
             string suggestedJobTitle,
             Dictionary<string, List<string>> lettersByLanguage,
@@ -1074,7 +1094,7 @@ public static class NativeHost
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Text = suggestedCompany
             }, "Saisissez ou selectionnez le nom de l'entreprise.");
-            companyComboBox.Items.AddRange(knownCompanies.ToArray());
+            companyComboBox.Items.AddRange(GetKnownCompanyNames(localisationsByCompany).ToArray());
             fieldsPanel.Controls.Add(companyComboBox);
 
             fieldsPanel.Controls.Add(new Label { AutoSize = true, 
@@ -1088,11 +1108,22 @@ public static class NativeHost
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Text = ""
             }, "Indiquez le lieu du poste ou le lieu de reference de l'offre.");
-            // foreach (string localisation in new List<string>[])
-            // {
-            //     localisationComboBox.Items.Add(localisation);
-            // }
             fieldsPanel.Controls.Add(localisationComboBox);
+
+            EventHandler updateLocalisations = delegate(object sender, EventArgs args)
+            {
+                localisationComboBox.Items.Clear();
+                List<string> localisations;
+                if (localisationsByCompany.TryGetValue(CompanyValue, out localisations))
+                {
+                    foreach (string localisation in localisations)
+                    {
+                        localisationComboBox.Items.Add(localisation);
+                    }
+                }
+            };
+            companyComboBox.TextChanged += updateLocalisations;
+            updateLocalisations(companyComboBox, EventArgs.Empty);
 
             fieldsPanel.Controls.Add(new Label { AutoSize = true, 
                 Text = "Intitulé du poste" });
@@ -1137,7 +1168,7 @@ public static class NativeHost
 
             fieldsPanel.Controls.Add(new Label { AutoSize = true, 
                 Text = "Nom du dossier" });
-            languageListBox.SelectedIndexChanged += delegate
+            EventHandler updateLanguages = delegate(object sender, EventArgs args)
             {
                 coverLetterListBox.Items.Clear();
                 string selectedLanguage = SelectedLanguage;
@@ -1156,11 +1187,8 @@ public static class NativeHost
                 coverLetterLabel.Visible = coverLetterListBox.Items.Count > 1;
                 coverLetterListBox.Visible = coverLetterListBox.Items.Count > 1;
             };
-            if (languageListBox.Items.Count > 0)
-            {
-                languageListBox.SelectedIndex = -1;
-                languageListBox.SelectedIndex = 0;
-            }
+            languageListBox.SelectedIndexChanged += updateLanguages;
+            updateLanguages(languageListBox, EventArgs.Empty);
 
             folderNameTextBox = WithToolTip(new TextBox
             {
