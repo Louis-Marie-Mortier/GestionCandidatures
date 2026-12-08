@@ -499,7 +499,7 @@ public sealed class UserInfoFill : Form
 
     private static string GetPersonalizedFileName(string templatePath, UserInfo userInfo)
     {
-        string fileName = Path.GetFileNameWithoutExtension(templatePath) +
+        string fileName = Path.GetFileNameWithoutExtension(templatePath).Split('-')[0] +
             "-" + SanitizeFileNamePart(userInfo.LastName) +
             "_" + SanitizeFileNamePart(userInfo.FirstName) +
             Path.GetExtension(templatePath);
