@@ -31,6 +31,7 @@ En plus de Firefox, Windows et LibreOffice, vous aurez besoin de :
 
 - Visual Studio 2022 Community avec le workload **.NET desktop development** et le targeting pack **.NET Framework 4.8**.
 - Inno Setup 6.2.0 ou une version plus récente.
+- Pour compiler depuis Visual Studio Code, l'installation de l'extension [Inno Setup](https://marketplace.visualstudio.com/items?itemName=Chouzz.vscode-innosetup) chouzz.vscode-innosetup correspondante est recommandée.
 
 La compilation n'a pas besoin de SDK .NET, de Node.js ni de droits administrateur.
 
@@ -50,11 +51,15 @@ Le fichier `candidatures.csv` est la source de vérité. Toute modification des 
 
 ### Compiler et installer
 
-Depuis la racine du projet, compilez l'installateur avec Inno Setup :
+Pour compiler, l'extension **chouzz.vscode-innosetup** vous permettra de le faire par simple clic (à condition d'y avoir bien configuré le paramètre **innosetup.pathToIscc**sur le chemin du compilateur d'inno setup), mais vous pouvez aussi utiliser la ligne de commande ou Inno Setup.
+
+En ligne de commande, exécutez :
 
 ```powershell
-ISCC.exe .\windows\install.iss
+mon\chemin\vers\ISCC.exe .\windows\install.iss
 ```
+
+Dans l'IDE Inno Setup, ouvrez `windows\install.iss` et cliquez sur **Compiler**.
 
 Pendant la compilation, `install.iss` lance automatiquement `precompilation.ps1`, qui produit les exécutables dans `windows\build`. L'installateur est créé à la racine du projet sous le nom `GestionCandidaturesSetup.exe`.
 

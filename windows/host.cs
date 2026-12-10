@@ -13,6 +13,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Globalization;
 using System.Reflection;
+using System.Linq;
 
 [DataContract]
 public sealed class NativeRequest
@@ -244,6 +245,10 @@ public static class NativeHost
             {
                 templates.Add(Path.GetFileName(template));
             }
+            templates = templates
+                .OrderByDescending(template => File.GetLastWriteTime(Path.Combine(language, template)))
+                .ThenBy(template => template, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             if (templates.Count > 0)
             {
                 fichier_lettres.Add(languageName, templates);
@@ -1168,7 +1173,7 @@ public static class NativeHost
 
             fieldsPanel.Controls.Add(new Label { AutoSize = true, 
                 Text = "Nom du dossier" });
-            EventHandler updateLanguages = delegate(object sender, EventArgs args)
+            EventHandler updateCoverLetters = delegate(object sender, EventArgs args)
             {
                 coverLetterListBox.Items.Clear();
                 string selectedLanguage = SelectedLanguage;
@@ -1187,8 +1192,8 @@ public static class NativeHost
                 coverLetterLabel.Visible = coverLetterListBox.Items.Count > 1;
                 coverLetterListBox.Visible = coverLetterListBox.Items.Count > 1;
             };
-            languageListBox.SelectedIndexChanged += updateLanguages;
-            updateLanguages(languageListBox, EventArgs.Empty);
+            languageListBox.SelectedIndexChanged += updateCoverLetters;
+            updateCoverLetters(languageListBox, EventArgs.Empty);
 
             folderNameTextBox = WithToolTip(new TextBox
             {
