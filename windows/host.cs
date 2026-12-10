@@ -200,24 +200,8 @@ public static class NativeHost
             throw new InvalidDataException("Firefox n'a fourni aucun contenu HTML.");
         }
 
-        string appDataDirectory = Environment.GetEnvironmentVariable("APPDATA");
-        if (String.IsNullOrWhiteSpace(appDataDirectory))
-        {
-            appDataDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        }
-        string configPath = Path.Combine(appDataDirectory, "GestionCandidatures", "config.json");
-        if (!File.Exists(configPath))
-        {
-            throw new FileNotFoundException("Configuration absente. Relancez l'installateur.");
-        }
-
-        NativeConfig config;
-        using (FileStream stream = File.OpenRead(configPath))
-        {
-            config = Deserialize<NativeConfig>(ReadAll(stream));
-        }
-
-        if (config == null || String.IsNullOrWhiteSpace(config.ApplicationsDirectory))
+        NativeConfig config = NativeConfigLoader.LoadNativeConfig();
+        if (String.IsNullOrWhiteSpace(config.ApplicationsDirectory))
         {
             throw new InvalidDataException("Le dossier des candidatures n'est pas configure.");
         }
@@ -225,7 +209,7 @@ public static class NativeHost
         Uri pageUri;
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out pageUri) ||
             (pageUri.Scheme != Uri.UriSchemeHttp && pageUri.Scheme != Uri.UriSchemeHttps))
-{
+        {
             throw new InvalidDataException("Firefox n'a pas fourni une URL HTTP ou HTTPS valide.");
         }
 

@@ -31,7 +31,7 @@ Add-Type -TypeDefinition $modelsSource `
     -Language CSharp `
     -OutputAssembly $LibPath `
     -OutputType "Library" `
-    -ReferencedAssemblies "System.Runtime.Serialization.dll" `
+    -ReferencedAssemblies @("System.Runtime.Serialization.dll", "System.Xml.dll") `
     -ErrorAction Stop
 
 $sharedReferences = @(
